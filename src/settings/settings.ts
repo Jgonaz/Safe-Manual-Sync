@@ -11,11 +11,19 @@ export interface SafeManualSyncSettings {
 }
 
 export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
-  localPath: "C:\\Obsidian\\Vault",
-  cloudPath: "C:\\Users\\jgona\\iCloudDrive\\Obsidian\\Vault",
-  backupPath: "C:\\Obsidian\\.safe-sync-backups",
+  localPath: "",
+  cloudPath: "",
+  backupPath: "C:\\Obsidian\\.safe-manual-sync-backups",
   robocopyFlags: ["/MIR", "/FFT", "/R:1", "/W:1", "/XJ", "/NP", "/TEE"],
-  excludedFiles: [],
+  excludedFiles: [
+    ".obsidian/app.json",
+    ".obsidian/appearance.json",
+    ".obsidian/community-plugins.json",
+    ".obsidian/core-plugins.json",
+    ".obsidian/workspace.json",
+    ".obsidian/workspace-mobile.json",
+    ".obsidian/workspace*.json"
+  ],
   excludedFolders: ["node_modules", ".git", ".obsidian/plugins/safe-manual-sync"],
   strictHash: false,
   mtimeToleranceMs: 2000,

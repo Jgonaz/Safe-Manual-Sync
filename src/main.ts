@@ -2,6 +2,8 @@ import { Notice, Plugin } from "obsidian";
 import * as path from "path";
 import { BackupService } from "./backup/backup-service";
 import { DiffEngine } from "./diff/diff-engine";
+import type { SyncDiff } from "./diff/diff-types";
+import { createTranslator, type Translate } from "./i18n";
 import { LockService } from "./lock/lock-service";
 import { Logger } from "./logging/logger";
 import { LogModal } from "./logging/log-view";
@@ -17,14 +19,22 @@ import { CURRENT_STATE_VERSION, type SyncState } from "./state/sync-state";
 import { StateStore } from "./state/state-store";
 import { StrongConfirmModal } from "./ui/confirm-modal";
 import { PlanModal } from "./ui/plan-modal";
+import { SyncActionModal } from "./ui/sync-action-modal";
 import { SafeSyncStatusBar } from "./ui/status-bar";
 import { SafeSyncError } from "./utils/errors";
-import { isWindows, WINDOWS_ONLY_MESSAGE } from "./utils/platform";
+import { isWindows } from "./utils/platform";
 import { validateSyncPaths } from "./utils/paths";
 import { nowIso } from "./utils/time";
 
+interface PreparedSyncPlan {
+  state: SyncState;
+  diff?: SyncDiff;
+  plan: SyncPlan;
+}
+
 export default class SafeManualSyncPlugin extends Plugin {
   settings: SafeManualSyncSettings = DEFAULT_SETTINGS;
+  readonly t: Translate = createTranslator();
   private readonly logger = new Logger();
   private readonly diffEngine = new DiffEngine();
   private readonly planner = new SyncPlanner();
@@ -38,25 +48,28 @@ export default class SafeManualSyncPlugin extends Plugin {
   async onload(): Promise<void> {
     this.stateStore = new StateStore(this);
     this.settings = await this.stateStore.loadSettings(DEFAULT_SETTINGS);
+    if (!this.settings.localPath.trim()) this.settings.localPath = this.getCurrentVaultPath();
+    if (!this.settings.backupPath.trim()) this.settings.backupPath = DEFAULT_SETTINGS.backupPath;
+    this.settings.excludedFiles = mergeUnique(this.settings.excludedFiles, DEFAULT_SETTINGS.excludedFiles);
     this.snapshotService = new SnapshotService(this.logger);
     this.robocopy = new RobocopyExecutor(this.logger);
     this.backup = new BackupService(this.logger);
     this.lock = new LockService(this.getLockPath());
-    this.addSettingTab(new SafeManualSyncSettingTab(this.app, this));
+    this.addSettingTab(new SafeManualSyncSettingTab(this.app, this, this.t));
     this.statusBar = new SafeSyncStatusBar(this.addStatusBarItem(), this.logger);
-    this.statusBar.setText(isWindows() ? "listo" : "solo Windows");
+    this.statusBar.setText(isWindows() ? this.t("statusReady") : this.t("statusWindowsOnly"));
 
-    this.addRibbonIcon("refresh-cw", "Safe Sync: Analizar estado", () => void this.analyzeStatus());
-    this.addCommand({ id: "safe-sync-upload", name: "Safe Sync: Subir a iCloud", callback: () => void this.runSync("upload") });
-    this.addCommand({ id: "safe-sync-download", name: "Safe Sync: Bajar desde iCloud", callback: () => void this.runSync("download") });
-    this.addCommand({ id: "safe-sync-analyze", name: "Safe Sync: Analizar estado", callback: () => void this.analyzeStatus() });
-    this.addCommand({ id: "safe-sync-initialize-baseline", name: "Safe Sync: Inicializar baseline", callback: () => void this.initializeBaseline() });
-    this.addCommand({ id: "safe-sync-show-logs", name: "Safe Sync: Mostrar logs", callback: () => new LogModal(this.app, this.logger).open() });
-    this.logger.info("Plugin cargado.");
+    this.addRibbonIcon("refresh-cw", this.t("ribbonAction"), () => void this.handleRibbonAction());
+    this.addCommand({ id: "safe-sync-download", name: this.t("commandDownload"), callback: () => void this.runSync("download") });
+    this.addCommand({ id: "safe-sync-upload", name: this.t("commandUpload"), callback: () => void this.runSync("upload") });
+    this.addCommand({ id: "safe-sync-analyze", name: this.t("commandAnalyze"), callback: () => void this.analyzeStatus() });
+    this.addCommand({ id: "safe-sync-initialize-baseline", name: this.t("commandInitializeBaseline"), callback: () => void this.initializeBaseline() });
+    this.addCommand({ id: "safe-sync-show-logs", name: this.t("commandShowLogs"), callback: () => new LogModal(this.app, this.logger, this.t).open() });
+    this.logger.info(this.t("pluginLoaded"));
   }
 
   onunload(): void {
-    this.logger.info("Plugin descargado.");
+    this.logger.info(this.t("pluginUnloaded"));
   }
 
   async saveSettings(): Promise<void> {
@@ -70,19 +83,19 @@ export default class SafeManualSyncPlugin extends Plugin {
       const state = await this.stateStore.loadState(this.settings);
       const { local, cloud } = await this.scanBoth();
       if (!state.baseline) {
-        new Notice("No hay baseline. Inicializa baseline si ambas carpetas son equivalentes.");
-        this.logger.warn("Análisis bloqueado para sync normal: no hay baseline.");
+        new Notice(this.t("noBaseline"));
+        this.logger.warn(this.t("analysisBlockedNoBaseline"));
         return;
       }
       const diff = this.diffEngine.compareBoth(state.baseline, local, cloud, this.settings.mtimeToleranceMs);
-      this.logger.info("Resultado de análisis", summarizeDiff(diff));
-      new Notice(`Local cambios: ${countChanges(diff.local)} | iCloud cambios: ${countChanges(diff.cloud)}`);
+      this.logger.info(this.t("analysisResult"), summarizeDiff(diff));
+      new Notice(this.t("statusChanges", { local: countChanges(diff.local), cloud: countChanges(diff.cloud) }));
     } catch (error) {
-      this.handleError("No se pudo analizar estado.", error);
+      this.handleError(this.t("analyzeFailed"), error);
     }
   }
 
-  private async initializeBaseline(): Promise<void> {
+  private async initializeBaseline(): Promise<boolean> {
     try {
       this.assertWindows();
       await this.validatePathsOrThrow();
@@ -90,9 +103,10 @@ export default class SafeManualSyncPlugin extends Plugin {
       if (!this.diffEngine.areEquivalent(local, cloud, this.settings.mtimeToleranceMs)) {
         const localVsCloud = this.diffEngine.compareSnapshot(local, cloud, this.settings.mtimeToleranceMs);
         const cloudVsLocal = this.diffEngine.compareSnapshot(cloud, local, this.settings.mtimeToleranceMs);
-        this.logger.warn("Inicialización de baseline bloqueada: las carpetas no son equivalentes.", { localVsCloud, cloudVsLocal });
-        new Notice("Baseline no inicializado: local e iCloud no son equivalentes. Revisa logs.");
-        return;
+        const summary = this.formatDiffSummary(localVsCloud, cloudVsLocal);
+        this.logger.warn(this.t("baselineInitBlockedLog"), { summary, localVsCloud, cloudVsLocal });
+        new Notice(this.t("baselineInitBlockedNotice"));
+        return false;
       }
       const state: SyncState = {
         version: CURRENT_STATE_VERSION,
@@ -101,14 +115,60 @@ export default class SafeManualSyncPlugin extends Plugin {
         baseline: local,
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: "initial",
-        lastRunSummary: "Baseline inicial creado con carpetas equivalentes."
+        lastRunSummary: this.t("baselineInitialSummary")
       };
       await this.stateStore.saveState(state);
-      this.logger.info("Baseline inicial guardado.");
-      new Notice("Baseline inicializado correctamente.");
+      this.logger.info(this.t("baselineSavedLog"));
+      new Notice(this.t("baselineSavedNotice"));
+      return true;
     } catch (error) {
-      this.handleError("No se pudo inicializar baseline.", error);
+      this.handleError(this.t("baselineInitFailed"), error);
+      return false;
     }
+  }
+
+  private async handleRibbonAction(): Promise<void> {
+    try {
+      this.assertWindows();
+      await this.validatePathsOrThrow();
+      const state = await this.stateStore.loadState(this.settings);
+      if (!state.baseline) {
+        new Notice(this.t("baselineMissingRibbon"));
+        const initialized = await this.initializeBaseline();
+        if (!initialized) return;
+      }
+
+      const prepared = await this.preparePlan("upload");
+      if (!prepared.diff) {
+        this.showSyncActionModal();
+        return;
+      }
+      this.logger.info(this.t("analysisResult"), summarizeDiff(prepared.diff));
+
+      if (!prepared.diff.local.hasChanges && !prepared.diff.cloud.hasChanges) {
+        new Notice(this.t("noChanges"));
+        return;
+      }
+      if (prepared.diff.local.hasChanges && !prepared.diff.cloud.hasChanges) {
+        new Notice(this.t("ribbonAutoUpload"));
+        await this.confirmAndExecutePreparedPlan(prepared);
+        return;
+      }
+      if (prepared.diff.cloud.hasChanges && !prepared.diff.local.hasChanges) {
+        new Notice(this.t("ribbonAutoDownload"));
+        await this.confirmAndExecutePreparedPlan(await this.preparePlan("download"));
+        return;
+      }
+
+      this.logger.warn(this.t("plannerBothChanged"), summarizeDiff(prepared.diff));
+      new Notice(this.t("ribbonBothChanged"));
+    } catch (error) {
+      this.handleError(this.t("syncFailed"), error);
+    }
+  }
+
+  private showSyncActionModal(): void {
+    new SyncActionModal(this.app, this.t, (direction) => void this.runSync(direction)).open();
   }
 
   private async runSync(direction: SyncDirection): Promise<void> {
@@ -117,46 +177,29 @@ export default class SafeManualSyncPlugin extends Plugin {
       this.assertWindows();
       await this.validatePathsOrThrow();
       const existingLock = await this.lock.getActiveLock();
-      if (existingLock) throw new SafeSyncError(`Hay un lock activo desde ${existingLock.startedAt}. No se sincroniza.`);
+      if (existingLock) throw new SafeSyncError(this.t("activeLock", { startedAt: existingLock.startedAt }));
 
-      const state = await this.stateStore.loadState(this.settings);
-      const { local, cloud } = await this.scanBoth();
-      const diff = state.baseline ? this.diffEngine.compareBoth(state.baseline, local, cloud, this.settings.mtimeToleranceMs) : undefined;
-      const plan = this.planner.createPlan({
-        direction,
-        diff,
-        hasBaseline: Boolean(state.baseline),
-        localPath: this.settings.localPath,
-        cloudPath: this.settings.cloudPath
-      });
-      this.logger.info("Plan generado", { decision: plan.decision, reasons: plan.reasons, destructive: plan.destructive, diff: diff ? summarizeDiff(diff) : "sin baseline" });
-      const accepted = await this.showPlan(plan);
-      if (!accepted || plan.decision !== "allowed") {
-        new Notice(plan.decision === "noop" ? "No hay cambios que sincronizar." : "Sincronización no ejecutada.");
-        return;
-      }
-      if (plan.requiresStrongConfirmation && !(await this.showStrongConfirmation(plan))) {
-        this.logger.warn("Confirmación destructiva cancelada o incorrecta.");
-        new Notice("Confirmación destructiva cancelada. No se ejecutó robocopy.");
-        return;
-      }
+      const prepared = await this.preparePlan(direction);
+      const accepted = await this.confirmPreparedPlan(prepared.plan);
+      if (!accepted) return;
 
       await this.lock.acquire(direction);
       lockAcquired = true;
-      if (plan.destructive && this.settings.backupBeforeDestructiveSync) {
-        await this.backup.backupDestination(plan.targetPath, this.settings.backupPath, direction);
+      if (prepared.plan.destructive && this.settings.backupBeforeDestructiveSync) {
+        if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
+        await this.backup.backupDestructiveTargets(prepared.plan, this.settings.backupPath);
       }
 
-      const result = await this.robocopy.run(plan.sourcePath, plan.targetPath, this.settings.robocopyFlags);
-      this.logger.info(describeRobocopyExitCode(result.exitCode), result);
+      const result = await this.robocopy.run(prepared.plan.sourcePath, prepared.plan.targetPath, this.settings.robocopyFlags, this.getRobocopyOptions());
+      this.logger.info(this.describeRobocopyExitCode(result.exitCode), result);
       if (!isRobocopySuccess(result.exitCode)) {
-        await this.stateStore.saveState({ ...state, lastKnownRobocopyExitCode: result.exitCode ?? undefined, lastRunSummary: describeRobocopyExitCode(result.exitCode) });
-        throw new SafeSyncError("robocopy falló. Baseline no actualizado.");
+        await this.stateStore.saveState({ ...prepared.state, lastKnownRobocopyExitCode: result.exitCode ?? undefined, lastRunSummary: this.describeRobocopyExitCode(result.exitCode) });
+        throw new SafeSyncError(this.t("robocopyFailed"));
       }
 
       const rescanned = await this.scanBoth();
       if (!this.diffEngine.areEquivalent(rescanned.local, rescanned.cloud, this.settings.mtimeToleranceMs)) {
-        throw new SafeSyncError("robocopy terminó con éxito, pero el reescaneo no considera equivalentes ambas carpetas. Baseline no actualizado.");
+        throw new SafeSyncError(this.t("suspiciousRescan"));
       }
       const newState: SyncState = {
         version: CURRENT_STATE_VERSION,
@@ -166,20 +209,20 @@ export default class SafeManualSyncPlugin extends Plugin {
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: direction,
         lastKnownRobocopyExitCode: result.exitCode ?? undefined,
-        lastRunSummary: `${direction} completado. ${describeRobocopyExitCode(result.exitCode)}`
+        lastRunSummary: this.t("syncCompletedSummary", { direction, detail: this.describeRobocopyExitCode(result.exitCode) })
       };
       await this.stateStore.saveState(newState);
-      this.logger.info("Baseline actualizado tras robocopy exitoso.");
-      new Notice("Sincronización completada y baseline actualizado.");
+      this.logger.info(this.t("baselineUpdatedAfterRobocopy"));
+      new Notice(this.t("syncCompletedNotice"));
     } catch (error) {
-      this.handleError("Sincronización bloqueada o fallida.", error);
+      this.handleError(this.t("syncFailed"), error);
     } finally {
       if (lockAcquired) await this.lock.release();
     }
   }
 
   private async scanBoth(): Promise<{ local: Snapshot; cloud: Snapshot }> {
-    this.logger.info("Iniciando escaneo de snapshots.", { localPath: this.settings.localPath, cloudPath: this.settings.cloudPath });
+    this.logger.info(this.t("scanStarted"), { localPath: this.settings.localPath, cloudPath: this.settings.cloudPath });
     const options = {
       strictHash: this.settings.strictHash,
       excludedFiles: this.settings.excludedFiles,
@@ -192,21 +235,99 @@ export default class SafeManualSyncPlugin extends Plugin {
   }
 
   private assertWindows(): void {
-    if (!isWindows()) throw new SafeSyncError(WINDOWS_ONLY_MESSAGE);
+    if (!isWindows()) throw new SafeSyncError(this.t("windowsOnlyMessage"));
   }
 
   private async validatePathsOrThrow(): Promise<void> {
-    const result = await validateSyncPaths(this.settings.localPath, this.settings.cloudPath, this.logger);
+    if (!this.settings.localPath.trim() || !this.settings.cloudPath.trim()) {
+      throw new SafeSyncError(this.t("missingRequiredPaths"));
+    }
+    const result = await validateSyncPaths(this.settings.localPath, this.settings.cloudPath);
     for (const warning of result.warnings) this.logger.warn(warning);
     if (!result.ok) throw new SafeSyncError(result.errors.join("\n"));
   }
 
   private showPlan(plan: SyncPlan): Promise<boolean> {
-    return new Promise((resolve) => new PlanModal(this.app, plan, resolve).open());
+    return new Promise((resolve) => new PlanModal(this.app, plan, this.t, resolve).open());
+  }
+
+  private async preparePlan(direction: SyncDirection): Promise<PreparedSyncPlan> {
+    const state = await this.stateStore.loadState(this.settings);
+    const { local, cloud } = await this.scanBoth();
+    const diff = state.baseline ? this.diffEngine.compareBoth(state.baseline, local, cloud, this.settings.mtimeToleranceMs) : undefined;
+    const plan = this.planner.createPlan({
+      direction,
+      diff,
+      hasBaseline: Boolean(state.baseline),
+      localPath: this.settings.localPath,
+      cloudPath: this.settings.cloudPath,
+      messages: this.getPlannerMessages()
+    });
+    this.logger.info(this.t("planGenerated"), { decision: plan.decision, reasons: plan.reasons, destructive: plan.destructive, diff: diff ? summarizeDiff(diff) : this.t("noBaselineShort") });
+    return { state, diff, plan };
+  }
+
+  private async confirmAndExecutePreparedPlan(prepared: PreparedSyncPlan): Promise<void> {
+    let lockAcquired = false;
+    try {
+      const existingLock = await this.lock.getActiveLock();
+      if (existingLock) throw new SafeSyncError(this.t("activeLock", { startedAt: existingLock.startedAt }));
+
+      const accepted = await this.confirmPreparedPlan(prepared.plan);
+      if (!accepted) return;
+
+      await this.lock.acquire(prepared.plan.direction);
+      lockAcquired = true;
+      if (prepared.plan.destructive && this.settings.backupBeforeDestructiveSync) {
+        if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
+        await this.backup.backupDestructiveTargets(prepared.plan, this.settings.backupPath);
+      }
+
+      const result = await this.robocopy.run(prepared.plan.sourcePath, prepared.plan.targetPath, this.settings.robocopyFlags, this.getRobocopyOptions());
+      this.logger.info(this.describeRobocopyExitCode(result.exitCode), result);
+      if (!isRobocopySuccess(result.exitCode)) {
+        await this.stateStore.saveState({ ...prepared.state, lastKnownRobocopyExitCode: result.exitCode ?? undefined, lastRunSummary: this.describeRobocopyExitCode(result.exitCode) });
+        throw new SafeSyncError(this.t("robocopyFailed"));
+      }
+
+      const rescanned = await this.scanBoth();
+      if (!this.diffEngine.areEquivalent(rescanned.local, rescanned.cloud, this.settings.mtimeToleranceMs)) {
+        throw new SafeSyncError(this.t("suspiciousRescan"));
+      }
+      const newState: SyncState = {
+        version: CURRENT_STATE_VERSION,
+        localPath: this.settings.localPath,
+        cloudPath: this.settings.cloudPath,
+        baseline: prepared.plan.direction === "upload" ? rescanned.local : rescanned.cloud,
+        lastSuccessfulSyncAt: nowIso(),
+        lastDirection: prepared.plan.direction,
+        lastKnownRobocopyExitCode: result.exitCode ?? undefined,
+        lastRunSummary: this.t("syncCompletedSummary", { direction: prepared.plan.direction, detail: this.describeRobocopyExitCode(result.exitCode) })
+      };
+      await this.stateStore.saveState(newState);
+      this.logger.info(this.t("baselineUpdatedAfterRobocopy"));
+      new Notice(this.t("syncCompletedNotice"));
+    } finally {
+      if (lockAcquired) await this.lock.release();
+    }
+  }
+
+  private async confirmPreparedPlan(plan: SyncPlan): Promise<boolean> {
+    const accepted = await this.showPlan(plan);
+    if (!accepted || plan.decision !== "allowed") {
+      new Notice(plan.decision === "noop" ? this.t("noChanges") : this.t("syncNotExecuted"));
+      return false;
+    }
+    if (plan.requiresStrongConfirmation && !(await this.showStrongConfirmation(plan))) {
+      this.logger.warn(this.t("destructiveConfirmationCancelledLog"));
+      new Notice(this.t("destructiveConfirmationCancelledNotice"));
+      return false;
+    }
+    return true;
   }
 
   private showStrongConfirmation(plan: SyncPlan): Promise<boolean> {
-    return new Promise((resolve) => new StrongConfirmModal(this.app, plan, resolve).open());
+    return new Promise((resolve) => new StrongConfirmModal(this.app, plan, this.t, resolve).open());
   }
 
   private handleError(message: string, error: unknown): void {
@@ -215,10 +336,59 @@ export default class SafeManualSyncPlugin extends Plugin {
     new Notice(`${message} ${detail}`);
   }
 
+  private describeRobocopyExitCode(exitCode: number | null): string {
+    return describeRobocopyExitCode(exitCode, {
+      nullExit: this.t("robocopyNullExit"),
+      successExit: (code) => this.t("robocopySuccessExit", { exitCode: code }),
+      errorExit: (code) => this.t("robocopyErrorExit", { exitCode: code })
+    });
+  }
+
+  private getPlannerMessages(): {
+    noBaseline: string;
+    bothChanged: string;
+    cloudChangedUpload: string;
+    localChangedDownload: string;
+    conflictFiles: string;
+  } {
+    return {
+      noBaseline: this.t("plannerNoBaseline"),
+      bothChanged: this.t("plannerBothChanged"),
+      cloudChangedUpload: this.t("plannerCloudChangedUpload"),
+      localChangedDownload: this.t("plannerLocalChangedDownload"),
+      conflictFiles: this.t("plannerConflictFiles")
+    };
+  }
+
+  private getRobocopyOptions(): { excludedFiles: string[]; excludedFolders: string[] } {
+    return {
+      excludedFiles: this.settings.excludedFiles,
+      excludedFolders: this.settings.excludedFolders
+    };
+  }
+
+  private formatDiffSummary(
+    localVsCloud: { added: string[]; modified: string[]; deleted: string[] },
+    cloudVsLocal: { added: string[]; modified: string[]; deleted: string[] }
+  ): string {
+    return this.t("diffSummary", {
+      localAdded: localVsCloud.added.length,
+      localModified: localVsCloud.modified.length,
+      localDeleted: localVsCloud.deleted.length,
+      cloudAdded: cloudVsLocal.added.length,
+      cloudModified: cloudVsLocal.modified.length,
+      cloudDeleted: cloudVsLocal.deleted.length
+    });
+  }
+
   private getLockPath(): string {
-    const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
-    const basePath = adapter.getBasePath?.() ?? this.settings.localPath;
+    const basePath = this.getCurrentVaultPath() || this.settings.localPath;
     return path.join(basePath, ".obsidian", "plugins", "safe-manual-sync", "sync.lock");
+  }
+
+  private getCurrentVaultPath(): string {
+    const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
+    return adapter.getBasePath?.() ?? "";
   }
 }
 
@@ -228,4 +398,8 @@ function countChanges(changes: { added: string[]; modified: string[]; deleted: s
 
 function summarizeDiff(diff: { local: unknown; cloud: unknown }): unknown {
   return diff;
+}
+
+function mergeUnique(left: string[], right: string[]): string[] {
+  return Array.from(new Set([...left, ...right]));
 }

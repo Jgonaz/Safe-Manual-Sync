@@ -16,6 +16,8 @@ export interface SyncPlan {
   strongConfirmationWord?: "SUBIR" | "BAJAR";
   localChanges: SideChanges;
   cloudChanges: SideChanges;
+  sourceChanges: SideChanges;
+  targetChanges: SideChanges;
   affectedFiles: string[];
   conflictFiles: string[];
 }

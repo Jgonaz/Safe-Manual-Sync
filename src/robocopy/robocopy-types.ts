@@ -7,3 +7,8 @@ export interface RobocopyResult {
   durationMs: number;
   commandDisplay: string;
 }
+
+export interface RobocopyRunOptions {
+  excludedFiles: string[];
+  excludedFolders: string[];
+}

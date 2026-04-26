@@ -7,6 +7,13 @@ interface PlanInput {
   hasBaseline: boolean;
   localPath: string;
   cloudPath: string;
+  messages?: {
+    noBaseline: string;
+    bothChanged: string;
+    cloudChangedUpload: string;
+    localChangedDownload: string;
+    conflictFiles: string;
+  };
 }
 
 const EMPTY_CHANGES = { added: [], modified: [], deleted: [], unchanged: [], hasChanges: false };
@@ -19,11 +26,18 @@ export class SyncPlanner {
     const targetChanges = input.direction === "upload" ? cloudChanges : localChanges;
     const reasons: string[] = [];
     const conflictFiles = findIntersection(changedFiles(localChanges), changedFiles(cloudChanges));
+    const messages = input.messages ?? {
+      noBaseline: "No hay baseline fiable. Inicializa baseline antes de sincronizar.",
+      bothChanged: "Local e iCloud cambiaron desde el baseline. Se bloquea para evitar pérdida de datos.",
+      cloudChangedUpload: "iCloud cambió desde el baseline; subida bloqueada.",
+      localChangedDownload: "Local cambió desde el baseline; bajada bloqueada.",
+      conflictFiles: "Hay archivos cambiados en ambos lados."
+    };
 
-    if (!input.hasBaseline) reasons.push("No hay baseline fiable. Inicializa baseline antes de sincronizar.");
-    if (localChanges.hasChanges && cloudChanges.hasChanges) reasons.push("Local e iCloud cambiaron desde el baseline. Se bloquea para evitar pérdida de datos.");
-    if (targetChanges.hasChanges) reasons.push(input.direction === "upload" ? "iCloud cambió desde el baseline; subida bloqueada." : "Local cambió desde el baseline; bajada bloqueada.");
-    if (conflictFiles.length > 0) reasons.push("Hay archivos cambiados en ambos lados.");
+    if (!input.hasBaseline) reasons.push(messages.noBaseline);
+    if (localChanges.hasChanges && cloudChanges.hasChanges) reasons.push(messages.bothChanged);
+    if (targetChanges.hasChanges) reasons.push(input.direction === "upload" ? messages.cloudChangedUpload : messages.localChangedDownload);
+    if (conflictFiles.length > 0) reasons.push(messages.conflictFiles);
 
     const destructive = sourceChanges.deleted.length > 0;
     const sourcePath = input.direction === "upload" ? input.localPath : input.cloudPath;
@@ -48,6 +62,8 @@ export class SyncPlanner {
       strongConfirmationWord: input.direction === "upload" ? "SUBIR" : "BAJAR",
       localChanges,
       cloudChanges,
+      sourceChanges,
+      targetChanges,
       affectedFiles,
       conflictFiles
     };

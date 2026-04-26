@@ -320,13 +320,13 @@ Antes de una acción destructiva, si `backupBeforeDestructiveSync` está activo:
 Ruta por defecto sugerida:
 
 ```text
-C:\Obsidian\.safe-sync-backups
+C:\Obsidian\.safe-manual-sync-backups
 ```
 
 Estructura sugerida:
 
 ```text
-C:\Obsidian\.safe-sync-backups\2026-04-26_18-30-00_upload\
+C:\Obsidian\.safe-manual-sync-backups\2026-04-26_18-30-00_upload\
 ```
 
 ## Lock
@@ -418,7 +418,7 @@ Valores por defecto:
 ```ts
 localPath = "C:\\Obsidian\\Vault";
 cloudPath = "C:\\Users\\jgona\\iCloudDrive\\Obsidian\\Vault";
-backupPath = "C:\\Obsidian\\.safe-sync-backups";
+backupPath = "C:\\Obsidian\\.safe-manual-sync-backups";
 robocopyFlags = ["/MIR", "/FFT", "/R:1", "/W:1", "/XJ", "/NP", "/TEE"];
 mtimeToleranceMs = 2000;
 strictHash = false;

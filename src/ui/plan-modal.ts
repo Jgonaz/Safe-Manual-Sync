@@ -1,46 +1,69 @@
-import { ButtonComponent, Modal, Setting } from "obsidian";
+import { Modal } from "obsidian";
 import type { App } from "obsidian";
+import type { Translate } from "../i18n";
 import type { SyncPlan } from "../planner/sync-plan-types";
 
 export class PlanModal extends Modal {
-  constructor(app: App, private readonly plan: SyncPlan, private readonly onResult: (accepted: boolean) => void) {
+  constructor(app: App, private readonly plan: SyncPlan, private readonly t: Translate, private readonly onResult: (accepted: boolean) => void) {
     super(app);
   }
 
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", { text: "Plan de sincronización" });
-    contentEl.createEl("p", { text: `${this.plan.direction}: ${this.plan.sourcePath} -> ${this.plan.targetPath}` });
-    contentEl.createEl("p", { text: `Decisión: ${this.plan.decision}` });
-    contentEl.createEl("p", { text: `Destructivo: ${this.plan.destructive ? "sí" : "no"}` });
-    addCounts(contentEl, "Local", this.plan.localChanges);
-    addCounts(contentEl, "iCloud", this.plan.cloudChanges);
-    if (this.plan.reasons.length > 0) addList(contentEl, "Motivos", this.plan.reasons);
-    if (this.plan.affectedFiles.length > 0) addList(contentEl, "Archivos afectados (primeros 50)", this.plan.affectedFiles.slice(0, 50));
+    this.modalEl.addClass("safe-manual-sync-modal-container");
+    contentEl.addClass("safe-manual-sync-plan-modal");
+    contentEl.createEl("h2", { text: this.t("planModalTitle") });
+    const warning = contentEl.createDiv({ cls: "safe-manual-sync-plan-warning" });
+    warning.setText(this.t("planDirectionWarning"));
 
-    new Setting(contentEl)
-      .addButton((button: ButtonComponent) => button.setButtonText("Cerrar").onClick(() => this.finish(false)))
-      .addButton((button: ButtonComponent) => {
-        button.setButtonText(this.plan.decision === "allowed" ? "Ejecutar" : "Aceptar");
-        if (this.plan.decision === "allowed") button.setCta();
-        button.onClick(() => this.finish(this.plan.decision === "allowed"));
-      });
+    const details = contentEl.createDiv({ cls: "safe-manual-sync-plan-details" });
+    addDetail(details, this.t("planSource"), this.plan.sourcePath);
+    addDetail(details, this.t("planTarget"), this.plan.targetPath);
+    addDetail(details, this.t("decision"), this.plan.decision);
+    addDetail(details, this.t("destructive"), this.plan.destructive ? this.t("yes") : this.t("no"));
+
+    addCounts(contentEl, this.t("local"), this.plan.localChanges, this.t);
+    addCounts(contentEl, this.t("cloud"), this.plan.cloudChanges, this.t);
+    if (this.plan.reasons.length > 0) addList(contentEl, this.t("reasons"), this.plan.reasons);
+    if (this.plan.affectedFiles.length > 0) addList(contentEl, this.t("affectedFiles"), this.plan.affectedFiles.slice(0, 50));
+
+    const footer = contentEl.createDiv({ cls: "safe-manual-sync-modal-footer" });
+    const closeButton = footer.createEl("button", { text: this.t("close") });
+    closeButton.type = "button";
+    closeButton.addEventListener("click", () => this.finish(false));
+
+    const mainButton = footer.createEl("button", { text: this.plan.decision === "allowed" ? this.getExecuteLabel() : this.t("accept") });
+    mainButton.type = "button";
+    if (this.plan.decision === "allowed") mainButton.addClass("mod-cta");
+    mainButton.addEventListener("click", () => this.finish(this.plan.decision === "allowed"));
   }
 
   private finish(accepted: boolean): void {
     this.close();
     this.onResult(accepted);
   }
+
+  private getExecuteLabel(): string {
+    return this.plan.direction === "download" ? this.t("executeDownload") : this.t("executeUpload");
+  }
 }
 
-function addCounts(container: HTMLElement, title: string, changes: { added: string[]; modified: string[]; deleted: string[] }): void {
-  container.createEl("h3", { text: title });
-  container.createEl("p", { text: `Añadidos: ${changes.added.length} | Modificados: ${changes.modified.length} | Eliminados: ${changes.deleted.length}` });
+function addDetail(container: HTMLElement, label: string, value: string): void {
+  const row = container.createDiv({ cls: "safe-manual-sync-plan-detail" });
+  row.createSpan({ cls: "safe-manual-sync-plan-detail-label", text: label });
+  row.createSpan({ cls: "safe-manual-sync-plan-detail-value", text: value });
+}
+
+function addCounts(container: HTMLElement, title: string, changes: { added: string[]; modified: string[]; deleted: string[] }, t: Translate): void {
+  const section = container.createDiv({ cls: "safe-manual-sync-plan-section" });
+  section.createEl("h3", { text: title });
+  section.createEl("p", { text: t("counts", { added: changes.added.length, modified: changes.modified.length, deleted: changes.deleted.length }) });
 }
 
 function addList(container: HTMLElement, title: string, items: string[]): void {
-  container.createEl("h3", { text: title });
-  const ul = container.createEl("ul");
+  const section = container.createDiv({ cls: "safe-manual-sync-plan-section" });
+  section.createEl("h3", { text: title });
+  const ul = section.createEl("ul");
   for (const item of items) ul.createEl("li", { text: item });
 }

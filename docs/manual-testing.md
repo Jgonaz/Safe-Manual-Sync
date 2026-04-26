@@ -14,4 +14,14 @@ Usa primero carpetas desechables.
 - Crear un archivo de lock; la sincronización debe bloquearse.
 - Activar backup antes de sincronización destructiva y verificar que se crea el backup.
 - Abrir logs y verificar que se ven la decisión del planner, el comando mostrado, el código de salida y la actualización de baseline.
+- Copiar logs desde la modal y verificar que se copian al portapapeles.
+- Abrir la configuración en un vault local nuevo; la ruta local debe rellenarse con el vault abierto.
+- Modificar solo `.obsidian/workspace.json`; no debe contarse como cambio sincronizable por defecto.
 - Ejecutar en no-Windows; los comandos de sync deben mostrar el mensaje de solo Windows.
+- Abrir la paleta de comandos con `Ctrl+P`, escribir `Safe Sync` y verificar que aparecen los comandos con nombres normales. Obsidian puede priorizar comandos recientes, así que el orden visual no siempre es alfabético puro.
+- Pulsar el icono del ribbon sin baseline; debe intentar inicializar baseline.
+- Pulsar el icono del ribbon con baseline ya inicializado y sin cambios; debe mostrar un aviso de que no hay cambios que sincronizar.
+- Pulsar el icono del ribbon cuando solo cambió local; debe detectar subida y abrir directamente el plan de subida.
+- Pulsar el icono del ribbon cuando solo cambió iCloud; debe detectar bajada y abrir directamente el plan de bajada.
+- Pulsar el icono del ribbon cuando cambiaron ambos lados; debe bloquear y pedir revisar logs.
+- Cambiar el idioma de Obsidian entre español e inglés y verificar que ajustes, comandos y modales cambian de idioma.
