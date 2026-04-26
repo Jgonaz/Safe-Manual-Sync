@@ -1,0 +1,10 @@
+{
+  "id": "safe-manual-sync",
+  "name": "Safe Manual Sync",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Manual, conservative Windows-only sync between a local Obsidian vault and an iCloud Drive copy using robocopy.",
+  "author": "",
+  "authorUrl": "",
+  "isDesktopOnly": true
+}

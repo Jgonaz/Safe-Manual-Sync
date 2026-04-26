@@ -1,0 +1,28 @@
+{
+  "name": "safe-manual-sync",
+  "version": "0.1.0",
+  "description": "Manual, conservative Windows-only sync between a local Obsidian vault and an iCloud Drive copy using robocopy.",
+  "main": "main.js",
+  "scripts": {
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "robocopy",
+    "sync"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.11.30",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.28.0",
+    "obsidian": "^1.5.12",
+    "tslib": "^2.6.2",
+    "typescript": "^5.4.3",
+    "vitest": "^4.1.5"
+  }
+}
