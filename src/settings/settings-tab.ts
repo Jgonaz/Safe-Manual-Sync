@@ -110,6 +110,12 @@ export class SafeManualSyncSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       })
     ).setDesc(this.t("backupBeforeDestructiveDesc"));
+    new Setting(containerEl).setName(this.t("warnBeforeClosingWithChanges")).addToggle((toggle) =>
+      toggle.setValue(this.plugin.settings.warnBeforeClosingWithChanges).onChange(async (value) => {
+        this.plugin.settings.warnBeforeClosingWithChanges = value;
+        await this.plugin.saveSettings();
+      })
+    ).setDesc(this.t("warnBeforeClosingWithChangesDesc"));
   }
 
   private addDirectorySetting(containerEl: HTMLElement, name: string, value: string, onChange: (value: string) => Promise<void>): void {

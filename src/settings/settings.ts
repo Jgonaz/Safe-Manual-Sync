@@ -8,6 +8,7 @@ export interface SafeManualSyncSettings {
   strictHash: boolean;
   mtimeToleranceMs: number;
   backupBeforeDestructiveSync: boolean;
+  warnBeforeClosingWithChanges: boolean;
 }
 
 export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
@@ -27,7 +28,8 @@ export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
   excludedFolders: ["node_modules", ".git", ".obsidian/plugins/safe-manual-sync"],
   strictHash: false,
   mtimeToleranceMs: 2000,
-  backupBeforeDestructiveSync: true
+  backupBeforeDestructiveSync: true,
+  warnBeforeClosingWithChanges: true
 };
 
 export function parseList(value: string): string[] {

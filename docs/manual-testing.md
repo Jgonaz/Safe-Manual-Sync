@@ -17,6 +17,8 @@ Usa primero carpetas desechables.
 - Copiar logs desde la modal y verificar que se copian al portapapeles.
 - Abrir la configuración en un vault local nuevo; la ruta local debe rellenarse con el vault abierto.
 - Modificar solo `.obsidian/workspace.json`; no debe contarse como cambio sincronizable por defecto.
+- Con baseline inicializado y cambios pendientes, cerrar Obsidian con la `X`; debe aparecer el diálogo para cancelar o cerrar sin sincronizar.
+- Desactivar `Avisar al cerrar si hay cambios sin sincronizar`; cerrar Obsidian con cambios pendientes no debe mostrar ese aviso del plugin.
 - Ejecutar en no-Windows; los comandos de sync deben mostrar el mensaje de solo Windows.
 - Abrir la paleta de comandos con `Ctrl+P`, escribir `Safe Sync` y verificar que aparecen los comandos con nombres normales. Obsidian puede priorizar comandos recientes, así que el orden visual no siempre es alfabético puro.
 - Pulsar el icono del ribbon sin baseline; debe intentar inicializar baseline.

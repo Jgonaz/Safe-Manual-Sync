@@ -27,6 +27,9 @@ const translations = {
     backupBeforeDestructive: "Backup antes de operaciones destructivas",
     backupBeforeDestructiveDesc:
       "Solo se crea cuando la sincronización permitida propagaría borrados del origen al destino con /MIR. El backup guarda los archivos del destino que van a desaparecer, no el vault completo.",
+    warnBeforeClosingWithChanges: "Avisar al cerrar si hay cambios sin sincronizar",
+    warnBeforeClosingWithChangesDesc:
+      "Al cerrar Obsidian, compara rápidamente local e iCloud contra el baseline. Si detecta cambios, muestra la confirmación de salida del sistema.",
     directoryPickerDesktopOnly: "El selector de carpetas solo está disponible en Obsidian Desktop.",
     directoryPickerUnavailable: "No se pudo abrir el explorador de Windows desde Obsidian.",
     selectFolder: "Seleccionar carpeta",
@@ -115,7 +118,13 @@ const translations = {
     noLogs: "No hay logs en esta sesión.",
     copyLogs: "Copiar logs",
     logsCopied: "Logs copiados al portapapeles.",
-    logsCopyFailed: "No se pudieron copiar los logs."
+    logsCopyFailed: "No se pudieron copiar los logs.",
+    closeWarningMessage: "Safe Manual Sync ha detectado cambios sin sincronizar. Sincroniza antes de cerrar Obsidian para evitar olvidos.",
+    closeWarningDetail: "Si cierras ahora, los cambios seguirán en este equipo, pero podrías olvidarte de subirlos o bajarlos antes de usar otro dispositivo.",
+    closeWarningTitle: "Cambios sin sincronizar",
+    closeWarningCancel: "Cancelar",
+    closeWarningCloseAnyway: "Cerrar sin sincronizar",
+    closeWarningLog: "Cierre de Obsidian con cambios sin sincronizar detectados."
   },
   en: {
     settingsTitle: "Safe Manual Sync",
@@ -141,6 +150,9 @@ const translations = {
     backupBeforeDestructive: "Backup before destructive operations",
     backupBeforeDestructiveDesc:
       "Only created when an allowed sync would propagate source deletions to the destination with /MIR. The backup stores destination files that will disappear, not the whole vault.",
+    warnBeforeClosingWithChanges: "Warn on close when there are unsynced changes",
+    warnBeforeClosingWithChangesDesc:
+      "When Obsidian closes, quickly compares local and iCloud against the baseline. If changes are detected, the system close confirmation is shown.",
     directoryPickerDesktopOnly: "The folder picker is only available in Obsidian Desktop.",
     directoryPickerUnavailable: "Could not open Windows Explorer from Obsidian.",
     selectFolder: "Select folder",
@@ -229,7 +241,13 @@ const translations = {
     noLogs: "No logs in this session.",
     copyLogs: "Copy logs",
     logsCopied: "Logs copied to clipboard.",
-    logsCopyFailed: "Could not copy logs."
+    logsCopyFailed: "Could not copy logs.",
+    closeWarningMessage: "Safe Manual Sync detected unsynced changes. Sync before closing Obsidian to avoid forgetting them.",
+    closeWarningDetail: "If you close now, the changes will remain on this computer, but you may forget to upload or download them before using another device.",
+    closeWarningTitle: "Unsynced changes",
+    closeWarningCancel: "Cancel",
+    closeWarningCloseAnyway: "Close without syncing",
+    closeWarningLog: "Obsidian close requested with unsynced changes detected."
   }
 } as const;
 

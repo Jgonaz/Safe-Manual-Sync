@@ -94,6 +94,12 @@ Por defecto se excluyen algunos archivos de configuración local de Obsidian, co
 
 Los logs visibles desde `Safe Sync: Mostrar logs` son logs de la sesión actual del plugin. No se guardan como archivo permanente. La modal incluye un botón para copiarlos al portapapeles.
 
+## Aviso Al Cerrar
+
+La opción `Avisar al cerrar si hay cambios sin sincronizar` está activada por defecto. Cuando Obsidian va a cerrarse, el plugin hace una comparación rápida y síncrona de local e iCloud contra el baseline. Si detecta cambios, cancela el cierre y muestra una modal de Obsidian para volver a la app o cerrar sin sincronizar.
+
+Este aviso no sincroniza automáticamente, no usa watchers y no sustituye al planner. Es solo un recordatorio conservador antes de salir.
+
 ## Limitaciones
 
 Este plugin no implementa sincronización automática, watchers, merge de Markdown, resolución de conflictos, APIs de iCloud, soporte móvil, soporte macOS ni soporte Linux.

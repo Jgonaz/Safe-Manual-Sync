@@ -193,3 +193,16 @@
   user-select: text;
   white-space: pre-wrap;
 }
+
+.safe-manual-sync-close-modal h2 {
+  margin: 0 0 12px;
+}
+
+.safe-manual-sync-close-modal p {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+
+.safe-manual-sync-close-detail {
+  color: var(--text-muted);
+}

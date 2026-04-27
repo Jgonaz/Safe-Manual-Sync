@@ -1,6 +1,7 @@
 import { Notice, Plugin } from "obsidian";
 import * as path from "path";
 import { BackupService } from "./backup/backup-service";
+import { CloseGuard } from "./close/close-guard";
 import { DiffEngine } from "./diff/diff-engine";
 import type { SyncDiff } from "./diff/diff-types";
 import { createTranslator, type Translate } from "./i18n";
@@ -43,6 +44,8 @@ export default class SafeManualSyncPlugin extends Plugin {
   private robocopy!: RobocopyExecutor;
   private backup!: BackupService;
   private lock!: LockService;
+  private closeGuard!: CloseGuard;
+  private cachedState?: SyncState;
   private statusBar?: SafeSyncStatusBar;
 
   async onload(): Promise<void> {
@@ -51,10 +54,13 @@ export default class SafeManualSyncPlugin extends Plugin {
     if (!this.settings.localPath.trim()) this.settings.localPath = this.getCurrentVaultPath();
     if (!this.settings.backupPath.trim()) this.settings.backupPath = DEFAULT_SETTINGS.backupPath;
     this.settings.excludedFiles = mergeUnique(this.settings.excludedFiles, DEFAULT_SETTINGS.excludedFiles);
+    this.cachedState = await this.stateStore.loadState(this.settings);
     this.snapshotService = new SnapshotService(this.logger);
     this.robocopy = new RobocopyExecutor(this.logger);
     this.backup = new BackupService(this.logger);
     this.lock = new LockService(this.getLockPath());
+    this.closeGuard = new CloseGuard(this.app, () => ({ settings: this.settings, state: this.cachedState }), this.logger, this.t);
+    this.closeGuard.start();
     this.addSettingTab(new SafeManualSyncSettingTab(this.app, this, this.t));
     this.statusBar = new SafeSyncStatusBar(this.addStatusBarItem(), this.logger);
     this.statusBar.setText(isWindows() ? this.t("statusReady") : this.t("statusWindowsOnly"));
@@ -69,6 +75,7 @@ export default class SafeManualSyncPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.closeGuard?.stop();
     this.logger.info(this.t("pluginUnloaded"));
   }
 
@@ -118,6 +125,7 @@ export default class SafeManualSyncPlugin extends Plugin {
         lastRunSummary: this.t("baselineInitialSummary")
       };
       await this.stateStore.saveState(state);
+      this.cachedState = state;
       this.logger.info(this.t("baselineSavedLog"));
       new Notice(this.t("baselineSavedNotice"));
       return true;
@@ -212,6 +220,7 @@ export default class SafeManualSyncPlugin extends Plugin {
         lastRunSummary: this.t("syncCompletedSummary", { direction, detail: this.describeRobocopyExitCode(result.exitCode) })
       };
       await this.stateStore.saveState(newState);
+      this.cachedState = newState;
       this.logger.info(this.t("baselineUpdatedAfterRobocopy"));
       new Notice(this.t("syncCompletedNotice"));
     } catch (error) {
@@ -253,6 +262,7 @@ export default class SafeManualSyncPlugin extends Plugin {
 
   private async preparePlan(direction: SyncDirection): Promise<PreparedSyncPlan> {
     const state = await this.stateStore.loadState(this.settings);
+    this.cachedState = state;
     const { local, cloud } = await this.scanBoth();
     const diff = state.baseline ? this.diffEngine.compareBoth(state.baseline, local, cloud, this.settings.mtimeToleranceMs) : undefined;
     const plan = this.planner.createPlan({
@@ -305,6 +315,7 @@ export default class SafeManualSyncPlugin extends Plugin {
         lastRunSummary: this.t("syncCompletedSummary", { direction: prepared.plan.direction, detail: this.describeRobocopyExitCode(result.exitCode) })
       };
       await this.stateStore.saveState(newState);
+      this.cachedState = newState;
       this.logger.info(this.t("baselineUpdatedAfterRobocopy"));
       new Notice(this.t("syncCompletedNotice"));
     } finally {
