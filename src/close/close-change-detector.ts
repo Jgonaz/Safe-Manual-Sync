@@ -17,10 +17,12 @@ export function detectUnsyncedChangesBeforeClose(settings: SafeManualSyncSetting
   if (!state.baseline) return { hasChanges: false, localChanged: false, cloudChanged: false };
 
   try {
-    const local = scanSnapshotSync(settings.localPath, settings);
-    const cloud = scanSnapshotSync(settings.cloudPath, settings);
-    const localChanged = snapshotChanged(state.baseline, local, settings.mtimeToleranceMs);
-    const cloudChanged = snapshotChanged(state.baseline, cloud, settings.mtimeToleranceMs);
+    const noticeSettings = withObsidianIgnored(settings);
+    const baseline = filterSnapshotForNotice(state.baseline, noticeSettings);
+    const local = scanSnapshotSync(settings.localPath, noticeSettings);
+    const cloud = scanSnapshotSync(settings.cloudPath, noticeSettings);
+    const localChanged = snapshotChanged(baseline, local, settings.mtimeToleranceMs);
+    const cloudChanged = snapshotChanged(baseline, cloud, settings.mtimeToleranceMs);
     return { hasChanges: localChanged || cloudChanged, localChanged, cloudChanged };
   } catch (error) {
     return {
@@ -30,6 +32,22 @@ export function detectUnsyncedChangesBeforeClose(settings: SafeManualSyncSetting
       reason: error instanceof Error ? error.message : String(error)
     };
   }
+}
+
+export function withObsidianIgnored(settings: SafeManualSyncSettings): SafeManualSyncSettings {
+  return {
+    ...settings,
+    excludedFolders: Array.from(new Set([...settings.excludedFolders, ".obsidian"]))
+  };
+}
+
+export function filterSnapshotForNotice(snapshot: Snapshot, settings: SafeManualSyncSettings): Snapshot {
+  const files: Record<string, FileSnapshot> = {};
+  for (const [key, file] of Object.entries(snapshot.files)) {
+    if (shouldIgnoreRelativePath(file.relativePath, settings.excludedFiles, settings.excludedFolders)) continue;
+    files[key] = file;
+  }
+  return { ...snapshot, files };
 }
 
 function scanSnapshotSync(rootPath: string, settings: SafeManualSyncSettings): Snapshot {

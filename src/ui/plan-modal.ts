@@ -26,7 +26,7 @@ export class PlanModal extends Modal {
     addCounts(contentEl, this.t("local"), this.plan.localChanges, this.t);
     addCounts(contentEl, this.t("cloud"), this.plan.cloudChanges, this.t);
     if (this.plan.reasons.length > 0) addList(contentEl, this.t("reasons"), this.plan.reasons);
-    if (this.plan.affectedFiles.length > 0) addList(contentEl, this.t("affectedFiles"), this.plan.affectedFiles.slice(0, 50));
+    if (this.plan.affectedFiles.length > 0) addList(contentEl, this.t("affectedFiles"), summarizeAffectedFiles(this.plan.affectedFiles, this.t).slice(0, 50));
 
     const footer = contentEl.createDiv({ cls: "safe-manual-sync-modal-footer" });
     const closeButton = footer.createEl("button", { text: this.t("close") });
@@ -66,4 +66,14 @@ function addList(container: HTMLElement, title: string, items: string[]): void {
   section.createEl("h3", { text: title });
   const ul = section.createEl("ul");
   for (const item of items) ul.createEl("li", { text: item });
+}
+
+function summarizeAffectedFiles(items: string[], t: Translate): string[] {
+  const configFiles = items.filter(isObsidianConfigPath);
+  const otherFiles = items.filter((item) => !isObsidianConfigPath(item));
+  return configFiles.length > 0 ? [t("affectedConfigFiles", { count: configFiles.length }), ...otherFiles] : otherFiles;
+}
+
+function isObsidianConfigPath(relativePath: string): boolean {
+  return relativePath.replace(/\\/g, "/").toLowerCase().startsWith(".obsidian/");
 }

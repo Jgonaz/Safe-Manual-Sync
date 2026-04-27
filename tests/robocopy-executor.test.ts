@@ -6,8 +6,8 @@ describe("RobocopyExecutor", () => {
     expect(
       buildExcludeArgs({
         excludedFiles: [".obsidian/app.json", ".obsidian/workspace*.json"],
-        excludedFolders: [".obsidian/plugins/safe-manual-sync", "node_modules"]
+        excludedFolders: [".obsidian", "node_modules"]
       })
-    ).toEqual(["/XF", "app.json", "workspace*.json", "/XD", "safe-manual-sync", "node_modules"]);
+    ).toEqual(["/XF", "app.json", "workspace*.json", "/XD", ".obsidian", "node_modules"]);
   });
 });

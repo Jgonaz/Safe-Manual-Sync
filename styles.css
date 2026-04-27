@@ -206,3 +206,34 @@
 .safe-manual-sync-close-detail {
   color: var(--text-muted);
 }
+
+.safe-manual-sync-startup-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 420px;
+  line-height: 1.4;
+}
+
+.safe-manual-sync-startup-notice-close {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.safe-manual-sync-startup-notice-close:hover,
+.safe-manual-sync-startup-notice-close:focus-visible {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}

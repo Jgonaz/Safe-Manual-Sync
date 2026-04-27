@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
     ".obsidian/workspace-mobile.json",
     ".obsidian/workspace*.json"
   ],
-  excludedFolders: ["node_modules", ".git", ".obsidian/plugins/safe-manual-sync"],
+  excludedFolders: ["node_modules", ".git", ".obsidian"],
   strictHash: false,
   mtimeToleranceMs: 2000,
   backupBeforeDestructiveSync: true,

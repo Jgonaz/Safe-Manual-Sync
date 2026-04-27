@@ -19,6 +19,9 @@ Usa primero carpetas desechables.
 - Modificar solo `.obsidian/workspace.json`; no debe contarse como cambio sincronizable por defecto.
 - Con baseline inicializado y cambios pendientes, cerrar Obsidian con la `X`; debe aparecer el diálogo para cancelar o cerrar sin sincronizar.
 - Desactivar `Avisar al cerrar si hay cambios sin sincronizar`; cerrar Obsidian con cambios pendientes no debe mostrar ese aviso del plugin.
+- Con baseline inicializado, cambiar solo iCloud, abrir Obsidian; debe aparecer un aviso persistente indicando que conviene bajar cambios.
+- Cerrar el aviso de inicio con la `x`; el aviso debe desaparecer sin ejecutar sincronización.
+- Cambiar solo archivos dentro de `.obsidian` y abrir/cerrar Obsidian; los avisos de apertura/cierre no deben aparecer por esos cambios.
 - Ejecutar en no-Windows; los comandos de sync deben mostrar el mensaje de solo Windows.
 - Abrir la paleta de comandos con `Ctrl+P`, escribir `Safe Sync` y verificar que aparecen los comandos con nombres normales. Obsidian puede priorizar comandos recientes, así que el orden visual no siempre es alfabético puro.
 - Pulsar el icono del ribbon sin baseline; debe intentar inicializar baseline.

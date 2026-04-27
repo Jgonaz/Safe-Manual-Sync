@@ -1,6 +1,7 @@
 import { Notice, Plugin } from "obsidian";
 import * as path from "path";
 import { BackupService } from "./backup/backup-service";
+import { filterSnapshotForNotice, withObsidianIgnored } from "./close/close-change-detector";
 import { CloseGuard } from "./close/close-guard";
 import { DiffEngine } from "./diff/diff-engine";
 import type { SyncDiff } from "./diff/diff-types";
@@ -54,6 +55,7 @@ export default class SafeManualSyncPlugin extends Plugin {
     if (!this.settings.localPath.trim()) this.settings.localPath = this.getCurrentVaultPath();
     if (!this.settings.backupPath.trim()) this.settings.backupPath = DEFAULT_SETTINGS.backupPath;
     this.settings.excludedFiles = mergeUnique(this.settings.excludedFiles, DEFAULT_SETTINGS.excludedFiles);
+    this.settings.excludedFolders = mergeUnique(this.settings.excludedFolders, DEFAULT_SETTINGS.excludedFolders);
     this.cachedState = await this.stateStore.loadState(this.settings);
     this.snapshotService = new SnapshotService(this.logger);
     this.robocopy = new RobocopyExecutor(this.logger);
@@ -72,6 +74,7 @@ export default class SafeManualSyncPlugin extends Plugin {
     this.addCommand({ id: "safe-sync-initialize-baseline", name: this.t("commandInitializeBaseline"), callback: () => void this.initializeBaseline() });
     this.addCommand({ id: "safe-sync-show-logs", name: this.t("commandShowLogs"), callback: () => new LogModal(this.app, this.logger, this.t).open() });
     this.logger.info(this.t("pluginLoaded"));
+    window.setTimeout(() => void this.showStartupCloudChangesNotice(), 1000);
   }
 
   onunload(): void {
@@ -94,7 +97,8 @@ export default class SafeManualSyncPlugin extends Plugin {
         this.logger.warn(this.t("analysisBlockedNoBaseline"));
         return;
       }
-      const diff = this.diffEngine.compareBoth(state.baseline, local, cloud, this.settings.mtimeToleranceMs);
+      const baseline = filterSnapshotForNotice(state.baseline, this.settings);
+      const diff = this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs);
       this.logger.info(this.t("analysisResult"), summarizeDiff(diff));
       new Notice(this.t("statusChanges", { local: countChanges(diff.local), cloud: countChanges(diff.cloud) }));
     } catch (error) {
@@ -179,6 +183,37 @@ export default class SafeManualSyncPlugin extends Plugin {
     new SyncActionModal(this.app, this.t, (direction) => void this.runSync(direction)).open();
   }
 
+  private async showStartupCloudChangesNotice(): Promise<void> {
+    try {
+      if (!isWindows() || !this.settings.localPath.trim() || !this.settings.cloudPath.trim()) return;
+      const state = await this.stateStore.loadState(this.settings);
+      this.cachedState = state;
+      if (!state.baseline) return;
+      const pathValidation = await validateSyncPaths(this.settings.localPath, this.settings.cloudPath);
+      if (!pathValidation.ok) return;
+
+      const { local, cloud } = await this.scanBothForStartupNotice();
+      const baseline = filterSnapshotForNotice(state.baseline, withObsidianIgnored(this.settings));
+      const diff = this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs);
+      if (!diff.cloud.hasChanges) return;
+
+      const message = diff.local.hasChanges ? this.t("startupBothChangesNotice") : this.t("startupCloudChangesNotice");
+      this.logger.warn(this.t("startupCloudChangesLog"), summarizeDiff(diff));
+      this.showPersistentNotice(message);
+    } catch (error) {
+      this.logger.warn("No se pudo comprobar cambios de iCloud al iniciar.", error);
+    }
+  }
+
+  private showPersistentNotice(message: string): void {
+    const fragment = document.createDocumentFragment();
+    const container = fragment.createDiv({ cls: "safe-manual-sync-startup-notice" });
+    container.createSpan({ text: message });
+    const closeButton = container.createEl("button", { cls: "safe-manual-sync-startup-notice-close", text: "×", attr: { "aria-label": this.t("close") } });
+    const notice = new Notice(fragment, 0);
+    closeButton.addEventListener("click", () => notice.hide());
+  }
+
   private async runSync(direction: SyncDirection): Promise<void> {
     let lockAcquired = false;
     try {
@@ -243,6 +278,20 @@ export default class SafeManualSyncPlugin extends Plugin {
     return { local, cloud };
   }
 
+  private async scanBothForStartupNotice(): Promise<{ local: Snapshot; cloud: Snapshot }> {
+    const noticeSettings = withObsidianIgnored(this.settings);
+    this.logger.info(this.t("scanStarted"), { localPath: this.settings.localPath, cloudPath: this.settings.cloudPath, ignoredForNotice: ".obsidian" });
+    const options = {
+      strictHash: noticeSettings.strictHash,
+      excludedFiles: noticeSettings.excludedFiles,
+      excludedFolders: noticeSettings.excludedFolders,
+      backupPath: noticeSettings.backupPath
+    };
+    const local = await this.snapshotService.scan(noticeSettings.localPath, options);
+    const cloud = await this.snapshotService.scan(noticeSettings.cloudPath, options);
+    return { local, cloud };
+  }
+
   private assertWindows(): void {
     if (!isWindows()) throw new SafeSyncError(this.t("windowsOnlyMessage"));
   }
@@ -264,7 +313,8 @@ export default class SafeManualSyncPlugin extends Plugin {
     const state = await this.stateStore.loadState(this.settings);
     this.cachedState = state;
     const { local, cloud } = await this.scanBoth();
-    const diff = state.baseline ? this.diffEngine.compareBoth(state.baseline, local, cloud, this.settings.mtimeToleranceMs) : undefined;
+    const baseline = state.baseline ? filterSnapshotForNotice(state.baseline, this.settings) : undefined;
+    const diff = baseline ? this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs) : undefined;
     const plan = this.planner.createPlan({
       direction,
       diff,

@@ -88,7 +88,7 @@ El backup no copia el vault completo. Guarda una copia de los archivos del desti
 
 Las exclusiones se aplican tanto al análisis como a `robocopy`. Los archivos excluidos se pasan a `robocopy` como `/XF` y las carpetas excluidas como `/XD`.
 
-Por defecto se excluyen algunos archivos de configuración local de Obsidian, como `workspace.json`, `app.json`, `appearance.json`, `community-plugins.json` y `core-plugins.json`, porque suelen cambiar al abrir Obsidian en un dispositivo concreto y pueden bloquear sincronizaciones de notas aunque el contenido real del vault no haya cambiado.
+Por defecto se excluye toda la carpeta `.obsidian`, porque Obsidian modifica archivos como `types.json`, `workspace.json` y datos de plugins al abrir el vault. Safe Manual Sync sincroniza por defecto notas y adjuntos, no la configuración interna de Obsidian. Si quieres sincronizar configuración, puedes quitar `.obsidian` de carpetas excluidas, pero es más probable que aparezcan bloqueos por cambios automáticos.
 
 ## Logs
 
@@ -99,6 +99,12 @@ Los logs visibles desde `Safe Sync: Mostrar logs` son logs de la sesión actual 
 La opción `Avisar al cerrar si hay cambios sin sincronizar` está activada por defecto. Cuando Obsidian va a cerrarse, el plugin hace una comparación rápida y síncrona de local e iCloud contra el baseline. Si detecta cambios, cancela el cierre y muestra una modal de Obsidian para volver a la app o cerrar sin sincronizar.
 
 Este aviso no sincroniza automáticamente, no usa watchers y no sustituye al planner. Es solo un recordatorio conservador antes de salir.
+
+## Aviso Al Abrir
+
+Al abrir Obsidian, si ya existe baseline y el plugin detecta cambios en iCloud, muestra un aviso persistente con una `x` para cerrarlo. El aviso no se cierra solo y recuerda bajar los cambios antes de empezar a trabajar. Si también hay cambios locales, el aviso recomienda revisar Safe Sync antes de continuar.
+
+Los avisos de apertura y cierre ignoran cambios dentro de `.obsidian`, por el mismo motivo.
 
 ## Limitaciones
 
