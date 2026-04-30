@@ -70,7 +70,7 @@ export class SafeManualSyncSettingTab extends PluginSettingTab {
     this.addDirectorySetting(containerEl, this.t("backupPath"), this.plugin.settings.backupPath, async (value) => {
         this.plugin.settings.backupPath = value.trim();
         await this.plugin.saveSettings();
-      });
+      }, { backupButton: true });
     new Setting(containerEl).setName(this.t("robocopyFlags")).setDesc(this.t("robocopyFlagsDesc")).addTextArea((text) =>
       text.setValue(stringifyList(this.plugin.settings.robocopyFlags)).onChange(async (value) => {
         this.plugin.settings.robocopyFlags = parseList(value);
@@ -86,6 +86,12 @@ export class SafeManualSyncSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName(this.t("excludedFolders")).addTextArea((text) =>
       text.setValue(stringifyList(this.plugin.settings.excludedFolders)).onChange(async (value) => {
         this.plugin.settings.excludedFolders = parseList(value);
+        await this.plugin.saveSettings();
+      })
+    );
+    new Setting(containerEl).setName(this.t("ignoreMtimeForFiles")).setDesc(this.t("ignoreMtimeForFilesDesc")).addTextArea((text) =>
+      text.setValue(stringifyList(this.plugin.settings.ignoreMtimeForFiles)).onChange(async (value) => {
+        this.plugin.settings.ignoreMtimeForFiles = parseList(value);
         await this.plugin.saveSettings();
       })
     );
@@ -110,6 +116,12 @@ export class SafeManualSyncSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       })
     ).setDesc(this.t("backupBeforeDestructiveDesc"));
+    new Setting(containerEl).setName(this.t("enableAssistedReconcile")).addToggle((toggle) =>
+      toggle.setValue(this.plugin.settings.enableAssistedReconcile).onChange(async (value) => {
+        this.plugin.settings.enableAssistedReconcile = value;
+        await this.plugin.saveSettings();
+      })
+    ).setDesc(this.t("enableAssistedReconcileDesc"));
     new Setting(containerEl).setName(this.t("warnBeforeClosingWithChanges")).addToggle((toggle) =>
       toggle.setValue(this.plugin.settings.warnBeforeClosingWithChanges).onChange(async (value) => {
         this.plugin.settings.warnBeforeClosingWithChanges = value;
@@ -118,11 +130,22 @@ export class SafeManualSyncSettingTab extends PluginSettingTab {
     ).setDesc(this.t("warnBeforeClosingWithChangesDesc"));
   }
 
-  private addDirectorySetting(containerEl: HTMLElement, name: string, value: string, onChange: (value: string) => Promise<void>): void {
+  private addDirectorySetting(
+    containerEl: HTMLElement,
+    name: string,
+    value: string,
+    onChange: (value: string) => Promise<void>,
+    options: { backupButton?: boolean } = {}
+  ): void {
     let currentValue = value;
     let updateText: ((value: string) => void) | undefined;
-    new Setting(containerEl)
-      .setName(name)
+    const setting = new Setting(containerEl).setName(name);
+    if (options.backupButton) {
+      setting.addButton((button) => {
+        button.setButtonText(this.t("createBackup")).onClick(() => void this.plugin.createManualBackup());
+      });
+    }
+    setting
       .addText((text) => {
         updateText = (next) => text.setValue(next);
         text.setValue(value).onChange(async (nextValue) => {

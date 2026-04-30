@@ -68,15 +68,26 @@ Después activa el plugin desde los ajustes de Obsidian. Prueba primero con carp
 - `Safe Sync: Subir a iCloud`
 - `Safe Sync: Analizar estado`
 - `Safe Sync: Inicializar baseline`
+- `Safe Sync: Fusionar cambios no conflictivos`
 - `Safe Sync: Mostrar logs`
 
 ## Baseline Inicial
 
-El baseline representa el último estado seguro conocido en el que local e iCloud son equivalentes. Usa `Safe Sync: Inicializar baseline` solo después de que ambas carpetas ya sean equivalentes. Si difieren, el plugin bloquea la inicialización y registra un resumen en los logs. Esta primera versión no fuerza un lado como fuente de verdad.
+El baseline representa el último estado seguro conocido en el que local e iCloud son equivalentes. Usa `Safe Sync: Inicializar baseline` solo después de que ambas carpetas ya sean equivalentes. Si ya existe un baseline, este comando lo sobrescribe con el estado actual.
+
+Con hash estricto desactivado, la inicialización acepta carpetas con los mismos archivos y tamaños aunque los `mtime` difieran, para poder reconstruir una copia de iCloud desde cero sin arrastrar timestamps antiguos. Con hash estricto activado, también deben coincidir los hashes. Si difieren rutas, tamaños o hashes estrictos, el plugin bloquea la inicialización y registra un resumen en los logs.
 
 ## Bloqueos Y Conflictos
 
 Un bloqueo significa que el planner no puede demostrar que reemplazar el destino sea seguro. Si ambos lados cambiaron, inspecciona manualmente ambas carpetas y decide qué copia es correcta. No evites el bloqueo borrando el estado del plugin salvo que tengas un backup verificado y entiendas las consecuencias.
+
+La opción `Fusión de cambios no conflictivos` está activada por defecto. El comando `Safe Sync: Fusionar cambios no conflictivos` puede copiar archivos individuales en ambos sentidos cuando local e iCloud cambiaron archivos distintos. No usa `robocopy /MIR`, no hace merge de Markdown y bloquea si el mismo archivo cambió en ambos lados o si hay borrados en cualquiera de las dos copias.
+
+Cuando pulses el icono `Sync` y el plugin detecte cambios en ambos lados, abrirá directamente el plan de fusión si la opción está activa. La modal manual de `Sync` también incluye esta opción junto a subir y bajar.
+
+Si el mismo archivo cambió en ambos lados pero está dentro de `.obsidian`, la fusión da prioridad a la copia local de Windows y la copia hacia iCloud. Los conflictos fuera de `.obsidian` siguen bloqueando.
+
+Antes de sobrescribir archivos existentes durante una fusión, el plugin crea un backup selectivo de esos archivos. Después de copiar, reescanea ambas carpetas y solo actualiza el baseline si vuelven a ser equivalentes.
 
 ## Backups
 
@@ -88,7 +99,13 @@ El backup no copia el vault completo. Guarda una copia de los archivos del desti
 
 Las exclusiones se aplican tanto al análisis como a `robocopy`. Los archivos excluidos se pasan a `robocopy` como `/XF` y las carpetas excluidas como `/XD`.
 
-Por defecto se excluye toda la carpeta `.obsidian`, porque Obsidian modifica archivos como `types.json`, `workspace.json` y datos de plugins al abrir el vault. Safe Manual Sync sincroniza por defecto notas y adjuntos, no la configuración interna de Obsidian. Si quieres sincronizar configuración, puedes quitar `.obsidian` de carpetas excluidas, pero es más probable que aparezcan bloqueos por cambios automáticos.
+Por defecto no se excluyen archivos internos de `.obsidian` de la copia. Si quieres excluir la carpeta completa, añade `.obsidian` a las carpetas excluidas.
+
+Los cambios dentro de `.obsidian` no se usan para decidir si la subida o bajada debe avisar, bloquearse o abrir un plan de sincronización. La carpeta no queda excluida de `robocopy`, así que se copiará cuando haya una sincronización permitida por cambios reales fuera de `.obsidian`.
+
+La opción `Archivos laxos con mtime` sirve para archivos que Obsidian toca al abrir o cerrar aunque el contenido sea equivalente. Esos patrones se copian normalmente con `robocopy`, pero no cuentan como modificados si solo cambia la fecha. Un cambio de tamaño, o un cambio de hash con `Hash estricto` activo, sigue contando como modificación.
+
+Los borrados dentro de `.obsidian` no disparan por sí solos la confirmación fuerte `SUBIR` o `BAJAR`. Si el mismo plan también borra notas o adjuntos fuera de `.obsidian`, la confirmación fuerte sí aparece.
 
 ## Logs
 
@@ -104,7 +121,7 @@ Este aviso no sincroniza automáticamente, no usa watchers y no sustituye al pla
 
 Al abrir Obsidian, si ya existe baseline y el plugin detecta cambios en iCloud, muestra un aviso persistente con una `x` para cerrarlo. El aviso no se cierra solo y recuerda bajar los cambios antes de empezar a trabajar. Si también hay cambios locales, el aviso recomienda revisar Safe Sync antes de continuar.
 
-Los avisos de apertura y cierre ignoran cambios dentro de `.obsidian`, por el mismo motivo.
+Los avisos de apertura, cierre y sincronización también ignoran cambios dentro de `.obsidian`, por el mismo motivo.
 
 ## Limitaciones
 

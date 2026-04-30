@@ -1,7 +1,7 @@
 import { readdirSync, lstatSync } from "fs";
 import * as path from "path";
 import type { SafeManualSyncSettings } from "../settings/settings";
-import { shouldIgnoreRelativePath } from "../snapshot/ignore-rules";
+import { matchesRelativeFileRule, shouldIgnoreRelativePath } from "../snapshot/ignore-rules";
 import type { FileSnapshot, Snapshot } from "../snapshot/snapshot-types";
 import type { SyncState } from "../state/sync-state";
 import { isPathInside, normalizeRelativePath } from "../utils/paths";
@@ -21,8 +21,8 @@ export function detectUnsyncedChangesBeforeClose(settings: SafeManualSyncSetting
     const baseline = filterSnapshotForNotice(state.baseline, noticeSettings);
     const local = scanSnapshotSync(settings.localPath, noticeSettings);
     const cloud = scanSnapshotSync(settings.cloudPath, noticeSettings);
-    const localChanged = snapshotChanged(baseline, local, settings.mtimeToleranceMs);
-    const cloudChanged = snapshotChanged(baseline, cloud, settings.mtimeToleranceMs);
+    const localChanged = snapshotChanged(baseline, local, settings.mtimeToleranceMs, settings.ignoreMtimeForFiles);
+    const cloudChanged = snapshotChanged(baseline, cloud, settings.mtimeToleranceMs, settings.ignoreMtimeForFiles);
     return { hasChanges: localChanged || cloudChanged, localChanged, cloudChanged };
   } catch (error) {
     return {
@@ -86,7 +86,7 @@ function isIgnored(root: string, absolutePath: string, relative: string, setting
   return Boolean(settings.backupPath && isPathInside(root, settings.backupPath) && isPathInside(settings.backupPath, absolutePath));
 }
 
-function snapshotChanged(baseline: Snapshot, current: Snapshot, mtimeToleranceMs: number): boolean {
+function snapshotChanged(baseline: Snapshot, current: Snapshot, mtimeToleranceMs: number, ignoreMtimeForFiles: string[]): boolean {
   const baselinePaths = Object.keys(baseline.files);
   const currentPaths = Object.keys(current.files);
   if (baselinePaths.length !== currentPaths.length) return true;
@@ -96,7 +96,12 @@ function snapshotChanged(baseline: Snapshot, current: Snapshot, mtimeToleranceMs
     const now = current.files[relativePath];
     if (!now) return true;
     if (before.size !== now.size) return true;
-    if (Math.abs(before.mtimeMs - now.mtimeMs) > mtimeToleranceMs) return true;
+    if (!matchesRelativeFileRule(now.relativePath, ignoreMtimeForFiles) && isMtimeModified(before, now, mtimeToleranceMs)) return true;
   }
   return false;
+}
+
+function isMtimeModified(before: FileSnapshot, now: FileSnapshot, mtimeToleranceMs: number): boolean {
+  const acceptedMtimeMs = before.acceptedMtimeMs && before.acceptedMtimeMs.length > 0 ? before.acceptedMtimeMs : [before.mtimeMs];
+  return acceptedMtimeMs.every((mtimeMs) => Math.abs(mtimeMs - now.mtimeMs) > mtimeToleranceMs);
 }

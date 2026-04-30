@@ -7,6 +7,7 @@ interface PlanInput {
   hasBaseline: boolean;
   localPath: string;
   cloudPath: string;
+  strongConfirmationIgnoredFolders?: string[];
   messages?: {
     noBaseline: string;
     bothChanged: string;
@@ -40,6 +41,9 @@ export class SyncPlanner {
     if (conflictFiles.length > 0) reasons.push(messages.conflictFiles);
 
     const destructive = sourceChanges.deleted.length > 0;
+    const deletedRequiringConfirmation = sourceChanges.deleted.filter(
+      (relativePath) => !isInsideIgnoredFolder(relativePath, input.strongConfirmationIgnoredFolders ?? [".obsidian"])
+    );
     const sourcePath = input.direction === "upload" ? input.localPath : input.cloudPath;
     const targetPath = input.direction === "upload" ? input.cloudPath : input.localPath;
     const affectedFiles = unique([...sourceChanges.added, ...sourceChanges.modified, ...sourceChanges.deleted]);
@@ -58,7 +62,7 @@ export class SyncPlanner {
       decision,
       reasons,
       destructive,
-      requiresStrongConfirmation: decision === "allowed" && destructive,
+      requiresStrongConfirmation: decision === "allowed" && deletedRequiringConfirmation.length > 0,
       strongConfirmationWord: input.direction === "upload" ? "SUBIR" : "BAJAR",
       localChanges,
       cloudChanges,
@@ -81,4 +85,13 @@ function findIntersection(left: string[], right: string[]): string[] {
 
 function unique(values: string[]): string[] {
   return Array.from(new Set(values)).sort();
+}
+
+function isInsideIgnoredFolder(relativePath: string, ignoredFolders: string[]): boolean {
+  const normalized = normalizePath(relativePath);
+  return ignoredFolders.map(normalizePath).some((folder) => normalized === folder || normalized.startsWith(`${folder}/`));
+}
+
+function normalizePath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
 }

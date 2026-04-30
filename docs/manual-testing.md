@@ -3,11 +3,15 @@
 Usa primero carpetas desechables.
 
 - Inicializar baseline cuando las carpetas sean idénticas.
+- Inicializar baseline cuando ya existe baseline; debe sobrescribirlo si local e iCloud tienen los mismos archivos y tamaños.
+- Reconstruir iCloud con los mismos archivos y tamaños pero `mtime` distinto; con hash estricto desactivado, inicializar baseline debe permitirlo.
 - Intentar inicializar baseline cuando las carpetas difieran; debe bloquearse.
 - Cambiar solo local y luego subir; debería permitirlo.
 - Cambiar solo iCloud y luego bajar; debería permitirlo.
 - Cambiar ambos lados; subida y bajada deben bloquearse.
 - Borrar un archivo en el origen; la dirección permitida debe exigir confirmación fuerte.
+- Borrar solo un archivo dentro de `.obsidian` en el origen; la dirección permitida debe marcar el plan como destructivo, pero no debe pedir escribir `SUBIR` o `BAJAR`.
+- Borrar un archivo dentro de `.obsidian` y una nota normal en el origen; la dirección permitida sí debe pedir confirmación fuerte.
 - Cancelar o escribir mal la confirmación fuerte; `robocopy` no debe ejecutarse.
 - Desactivar o romper una ruta de destino; la validación de rutas debe bloquear.
 - Simular un fallo de `robocopy`; el baseline no debe actualizarse.
@@ -28,5 +32,12 @@ Usa primero carpetas desechables.
 - Pulsar el icono del ribbon con baseline ya inicializado y sin cambios; debe mostrar un aviso de que no hay cambios que sincronizar.
 - Pulsar el icono del ribbon cuando solo cambió local; debe detectar subida y abrir directamente el plan de subida.
 - Pulsar el icono del ribbon cuando solo cambió iCloud; debe detectar bajada y abrir directamente el plan de bajada.
-- Pulsar el icono del ribbon cuando cambiaron ambos lados; debe bloquear y pedir revisar logs.
+- Pulsar el icono del ribbon cuando cambiaron ambos lados y la fusión está activa; debe abrir directamente el plan de fusión.
+- Abrir la modal manual de `Sync`; debe mostrar bajar, subir y fusionar cambios no conflictivos cuando la opción está activa.
+- En listados con archivos dentro de `.obsidian`, debe aparecer una línea de resumen `Hay (X) número de archivos de configuración de .obsidian` y no las rutas internas de esos archivos.
+- Con `Fusión de cambios no conflictivos` desactivada, ejecutar el comando de fusión; debe bloquear indicando que está desactivada.
+- Con `Fusión de cambios no conflictivos` activada, modificar archivos distintos en local e iCloud y ejecutar el comando; debe mostrar el plan, crear backup de archivos sobrescritos si los hay, copiar en ambos sentidos y actualizar baseline.
+- Con `Fusión de cambios no conflictivos` activada, modificar el mismo archivo en local e iCloud; debe bloquear sin copiar.
+- Con `Fusión de cambios no conflictivos` activada, modificar el mismo archivo dentro de `.obsidian` en local e iCloud junto con otros cambios no conflictivos; debe permitir la fusión y copiar la versión local de Windows hacia iCloud para ese archivo de configuración.
+- Con `Fusión de cambios no conflictivos` activada, borrar un archivo en cualquiera de los dos lados; debe bloquear sin copiar.
 - Cambiar el idioma de Obsidian entre español e inglés y verificar que ajustes, comandos y modales cambian de idioma.

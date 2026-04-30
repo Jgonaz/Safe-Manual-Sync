@@ -6,7 +6,7 @@ export interface SyncState {
   localPath: string;
   cloudPath: string;
   lastSuccessfulSyncAt?: string;
-  lastDirection?: SyncDirection | "initial";
+  lastDirection?: SyncDirection | "initial" | "reconcile";
   baseline?: Snapshot;
   lastKnownRobocopyExitCode?: number;
   lastRunSummary?: string;

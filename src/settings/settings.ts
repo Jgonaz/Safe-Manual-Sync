@@ -5,10 +5,12 @@ export interface SafeManualSyncSettings {
   robocopyFlags: string[];
   excludedFiles: string[];
   excludedFolders: string[];
+  ignoreMtimeForFiles: string[];
   strictHash: boolean;
   mtimeToleranceMs: number;
   backupBeforeDestructiveSync: boolean;
   warnBeforeClosingWithChanges: boolean;
+  enableAssistedReconcile: boolean;
 }
 
 export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
@@ -16,7 +18,9 @@ export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
   cloudPath: "",
   backupPath: "C:\\Obsidian\\.safe-manual-sync-backups",
   robocopyFlags: ["/MIR", "/FFT", "/R:1", "/W:1", "/XJ", "/NP", "/TEE"],
-  excludedFiles: [
+  excludedFiles: [],
+  excludedFolders: ["node_modules", ".git"],
+  ignoreMtimeForFiles: [
     ".obsidian/app.json",
     ".obsidian/appearance.json",
     ".obsidian/community-plugins.json",
@@ -25,11 +29,11 @@ export const DEFAULT_SETTINGS: SafeManualSyncSettings = {
     ".obsidian/workspace-mobile.json",
     ".obsidian/workspace*.json"
   ],
-  excludedFolders: ["node_modules", ".git", ".obsidian"],
   strictHash: false,
   mtimeToleranceMs: 2000,
   backupBeforeDestructiveSync: true,
-  warnBeforeClosingWithChanges: true
+  warnBeforeClosingWithChanges: true,
+  enableAssistedReconcile: true
 };
 
 export function parseList(value: string): string[] {

@@ -3,9 +3,11 @@ import * as path from "path";
 import type { SyncDirection } from "../planner/sync-plan-types";
 import { nowIso } from "../utils/time";
 
+export type SyncOperation = SyncDirection | "reconcile" | "manual-backup";
+
 export interface SyncLock {
   startedAt: string;
-  direction: SyncDirection;
+  direction: SyncOperation;
   pid: number;
 }
 
@@ -24,7 +26,7 @@ export class LockService {
     }
   }
 
-  async acquire(direction: SyncDirection): Promise<SyncLock> {
+  async acquire(direction: SyncOperation): Promise<SyncLock> {
     const active = await this.getActiveLock();
     if (active) throw new Error(`Ya hay una sincronización en curso desde ${active.startedAt} (${active.direction}, pid ${active.pid}).`);
     const lock = { startedAt: nowIso(), direction, pid: process.pid };

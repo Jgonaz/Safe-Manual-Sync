@@ -42,6 +42,33 @@ describe("SyncPlanner", () => {
     expect(plan.destructive).toBe(true);
     expect(plan.requiresStrongConfirmation).toBe(true);
   });
+
+  it("does not require strong confirmation when only .obsidian files were deleted", () => {
+    const baseline = snapshot({
+      ".obsidian/plugins/example/data.json": { size: 1, mtimeMs: 1000 }
+    });
+    const diff = buildDiff(baseline, snapshot({}), baseline);
+
+    const plan = new SyncPlanner().createPlan({ direction: "upload", hasBaseline: true, diff, ...paths });
+
+    expect(plan.decision).toBe("allowed");
+    expect(plan.destructive).toBe(true);
+    expect(plan.requiresStrongConfirmation).toBe(false);
+  });
+
+  it("requires strong confirmation when a plan deletes .obsidian files and normal files", () => {
+    const baseline = snapshot({
+      ".obsidian/plugins/example/data.json": { size: 1, mtimeMs: 1000 },
+      "note.md": { size: 1, mtimeMs: 1000 }
+    });
+    const diff = buildDiff(baseline, snapshot({}), baseline);
+
+    const plan = new SyncPlanner().createPlan({ direction: "upload", hasBaseline: true, diff, ...paths });
+
+    expect(plan.decision).toBe("allowed");
+    expect(plan.destructive).toBe(true);
+    expect(plan.requiresStrongConfirmation).toBe(true);
+  });
 });
 
 function base() {

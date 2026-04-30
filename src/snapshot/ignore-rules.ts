@@ -7,12 +7,17 @@ export function shouldIgnoreRelativePath(
   excludedFolders: string[]
 ): boolean {
   const normalized = normalizeRelativePath(relativePath).toLowerCase();
-  const baseName = path.posix.basename(normalized);
-  const fileRules = excludedFiles.map((file) => normalizeRelativePath(file).toLowerCase());
-  if (fileRules.some((rule) => matchesFileRule(normalized, baseName, rule))) return true;
+  if (matchesRelativeFileRule(normalized, excludedFiles)) return true;
 
   const folderRules = excludedFolders.map((folder) => normalizeRelativePath(folder).replace(/\/$/, "").toLowerCase());
   return folderRules.some((folder) => normalized === folder || normalized.startsWith(`${folder}/`) || normalized.includes(`/${folder}/`));
+}
+
+export function matchesRelativeFileRule(relativePath: string, fileRules: string[]): boolean {
+  const normalized = normalizeRelativePath(relativePath).toLowerCase();
+  const baseName = path.posix.basename(normalized);
+  const rules = fileRules.map((file) => normalizeRelativePath(file).toLowerCase());
+  return rules.some((rule) => matchesFileRule(normalized, baseName, rule));
 }
 
 function matchesFileRule(normalized: string, baseName: string, rule: string): boolean {

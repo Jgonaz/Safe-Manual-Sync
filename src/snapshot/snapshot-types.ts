@@ -2,6 +2,7 @@ export interface FileSnapshot {
   relativePath: string;
   size: number;
   mtimeMs: number;
+  acceptedMtimeMs?: number[];
   hash?: string;
 }
 

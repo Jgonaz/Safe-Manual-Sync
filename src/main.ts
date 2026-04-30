@@ -11,6 +11,9 @@ import { Logger } from "./logging/logger";
 import { LogModal } from "./logging/log-view";
 import { SyncPlanner } from "./planner/sync-planner";
 import type { SyncDirection, SyncPlan } from "./planner/sync-plan-types";
+import { ReconcileExecutor } from "./reconcile/reconcile-executor";
+import type { ReconcilePlan } from "./reconcile/reconcile-plan-types";
+import { ReconcilePlanner } from "./reconcile/reconcile-planner";
 import { RobocopyExecutor } from "./robocopy/robocopy-executor";
 import { describeRobocopyExitCode, isRobocopySuccess } from "./robocopy/robocopy-exit-codes";
 import { DEFAULT_SETTINGS, type SafeManualSyncSettings } from "./settings/settings";
@@ -21,6 +24,7 @@ import { CURRENT_STATE_VERSION, type SyncState } from "./state/sync-state";
 import { StateStore } from "./state/state-store";
 import { StrongConfirmModal } from "./ui/confirm-modal";
 import { PlanModal } from "./ui/plan-modal";
+import { ReconcileModal } from "./ui/reconcile-modal";
 import { SyncActionModal } from "./ui/sync-action-modal";
 import { SafeSyncStatusBar } from "./ui/status-bar";
 import { SafeSyncError } from "./utils/errors";
@@ -40,9 +44,11 @@ export default class SafeManualSyncPlugin extends Plugin {
   private readonly logger = new Logger();
   private readonly diffEngine = new DiffEngine();
   private readonly planner = new SyncPlanner();
+  private readonly reconcilePlanner = new ReconcilePlanner();
   private stateStore!: StateStore;
   private snapshotService!: SnapshotService;
   private robocopy!: RobocopyExecutor;
+  private reconcileExecutor!: ReconcileExecutor;
   private backup!: BackupService;
   private lock!: LockService;
   private closeGuard!: CloseGuard;
@@ -54,11 +60,13 @@ export default class SafeManualSyncPlugin extends Plugin {
     this.settings = await this.stateStore.loadSettings(DEFAULT_SETTINGS);
     if (!this.settings.localPath.trim()) this.settings.localPath = this.getCurrentVaultPath();
     if (!this.settings.backupPath.trim()) this.settings.backupPath = DEFAULT_SETTINGS.backupPath;
-    this.settings.excludedFiles = mergeUnique(this.settings.excludedFiles, DEFAULT_SETTINGS.excludedFiles);
+    this.settings.excludedFiles = removeItems(this.settings.excludedFiles, DEFAULT_SETTINGS.ignoreMtimeForFiles);
     this.settings.excludedFolders = mergeUnique(this.settings.excludedFolders, DEFAULT_SETTINGS.excludedFolders);
+    this.settings.ignoreMtimeForFiles = mergeUnique(this.settings.ignoreMtimeForFiles, DEFAULT_SETTINGS.ignoreMtimeForFiles);
     this.cachedState = await this.stateStore.loadState(this.settings);
     this.snapshotService = new SnapshotService(this.logger);
     this.robocopy = new RobocopyExecutor(this.logger);
+    this.reconcileExecutor = new ReconcileExecutor(this.logger);
     this.backup = new BackupService(this.logger);
     this.lock = new LockService(this.getLockPath());
     this.closeGuard = new CloseGuard(this.app, () => ({ settings: this.settings, state: this.cachedState }), this.logger, this.t);
@@ -72,6 +80,8 @@ export default class SafeManualSyncPlugin extends Plugin {
     this.addCommand({ id: "safe-sync-upload", name: this.t("commandUpload"), callback: () => void this.runSync("upload") });
     this.addCommand({ id: "safe-sync-analyze", name: this.t("commandAnalyze"), callback: () => void this.analyzeStatus() });
     this.addCommand({ id: "safe-sync-initialize-baseline", name: this.t("commandInitializeBaseline"), callback: () => void this.initializeBaseline() });
+    this.addCommand({ id: "safe-sync-create-manual-backup", name: this.t("commandCreateManualBackup"), callback: () => void this.createManualBackup() });
+    this.addCommand({ id: "safe-sync-reconcile", name: this.t("commandReconcile"), callback: () => void this.runReconcile() });
     this.addCommand({ id: "safe-sync-show-logs", name: this.t("commandShowLogs"), callback: () => new LogModal(this.app, this.logger, this.t).open() });
     this.logger.info(this.t("pluginLoaded"));
     window.setTimeout(() => void this.showStartupCloudChangesNotice(), 1000);
@@ -86,6 +96,26 @@ export default class SafeManualSyncPlugin extends Plugin {
     await this.stateStore.saveSettings(this.settings);
   }
 
+  async createManualBackup(): Promise<void> {
+    let lockAcquired = false;
+    try {
+      this.assertWindows();
+      if (!this.settings.localPath.trim()) throw new SafeSyncError(this.t("missingLocalPathForBackup"));
+      if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
+      const existingLock = await this.lock.getActiveLock();
+      if (existingLock) throw new SafeSyncError(this.t("activeLock", { startedAt: existingLock.startedAt }));
+
+      await this.lock.acquire("manual-backup");
+      lockAcquired = true;
+      const backupPath = await this.backup.backupManualVault(this.settings.localPath, this.settings.backupPath);
+      new Notice(this.t("manualBackupCompletedNotice", { path: backupPath }));
+    } catch (error) {
+      this.handleError(this.t("manualBackupFailed"), error);
+    } finally {
+      if (lockAcquired) await this.lock.release();
+    }
+  }
+
   private async analyzeStatus(): Promise<void> {
     try {
       this.assertWindows();
@@ -97,8 +127,8 @@ export default class SafeManualSyncPlugin extends Plugin {
         this.logger.warn(this.t("analysisBlockedNoBaseline"));
         return;
       }
-      const baseline = filterSnapshotForNotice(state.baseline, this.settings);
-      const diff = this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs);
+      const planningSnapshots = this.filterSnapshotsForPlanning(state.baseline, local, cloud);
+      const diff = this.diffEngine.compareBoth(planningSnapshots.baseline, planningSnapshots.local, planningSnapshots.cloud, this.settings.mtimeToleranceMs, this.getDiffOptions());
       this.logger.info(this.t("analysisResult"), summarizeDiff(diff));
       new Notice(this.t("statusChanges", { local: countChanges(diff.local), cloud: countChanges(diff.cloud) }));
     } catch (error) {
@@ -111,9 +141,9 @@ export default class SafeManualSyncPlugin extends Plugin {
       this.assertWindows();
       await this.validatePathsOrThrow();
       const { local, cloud } = await this.scanBoth();
-      if (!this.diffEngine.areEquivalent(local, cloud, this.settings.mtimeToleranceMs)) {
-        const localVsCloud = this.diffEngine.compareSnapshot(local, cloud, this.settings.mtimeToleranceMs);
-        const cloudVsLocal = this.diffEngine.compareSnapshot(cloud, local, this.settings.mtimeToleranceMs);
+      if (!this.diffEngine.areEquivalentForBaselineInitialization(local, cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+        const localVsCloud = this.diffEngine.compareSnapshot(local, cloud, this.settings.mtimeToleranceMs, this.getDiffOptions());
+        const cloudVsLocal = this.diffEngine.compareSnapshot(cloud, local, this.settings.mtimeToleranceMs, this.getDiffOptions());
         const summary = this.formatDiffSummary(localVsCloud, cloudVsLocal);
         this.logger.warn(this.t("baselineInitBlockedLog"), { summary, localVsCloud, cloudVsLocal });
         new Notice(this.t("baselineInitBlockedNotice"));
@@ -123,14 +153,14 @@ export default class SafeManualSyncPlugin extends Plugin {
         version: CURRENT_STATE_VERSION,
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
-        baseline: local,
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(local, cloud, this.settings.strictHash),
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: "initial",
         lastRunSummary: this.t("baselineInitialSummary")
       };
       await this.stateStore.saveState(state);
       this.cachedState = state;
-      this.logger.info(this.t("baselineSavedLog"));
+      this.logger.info(this.t("baselineSavedLog"), { overwritten: true, strictHash: this.settings.strictHash });
       new Notice(this.t("baselineSavedNotice"));
       return true;
     } catch (error) {
@@ -173,14 +203,25 @@ export default class SafeManualSyncPlugin extends Plugin {
       }
 
       this.logger.warn(this.t("plannerBothChanged"), summarizeDiff(prepared.diff));
-      new Notice(this.t("ribbonBothChanged"));
+      if (this.settings.enableAssistedReconcile) {
+        new Notice(this.t("ribbonAutoReconcile"));
+        await this.runReconcile();
+        return;
+      }
+      this.showSyncActionModal();
     } catch (error) {
       this.handleError(this.t("syncFailed"), error);
     }
   }
 
   private showSyncActionModal(): void {
-    new SyncActionModal(this.app, this.t, (direction) => void this.runSync(direction)).open();
+    new SyncActionModal(this.app, this.t, this.settings.enableAssistedReconcile, (action) => {
+      if (action === "reconcile") {
+        void this.runReconcile();
+        return;
+      }
+      void this.runSync(action);
+    }).open();
   }
 
   private async showStartupCloudChangesNotice(): Promise<void> {
@@ -194,7 +235,7 @@ export default class SafeManualSyncPlugin extends Plugin {
 
       const { local, cloud } = await this.scanBothForStartupNotice();
       const baseline = filterSnapshotForNotice(state.baseline, withObsidianIgnored(this.settings));
-      const diff = this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs);
+      const diff = this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs, this.getDiffOptions());
       if (!diff.cloud.hasChanges) return;
 
       const message = diff.local.hasChanges ? this.t("startupBothChangesNotice") : this.t("startupCloudChangesNotice");
@@ -241,14 +282,18 @@ export default class SafeManualSyncPlugin extends Plugin {
       }
 
       const rescanned = await this.scanBoth();
-      if (!this.diffEngine.areEquivalent(rescanned.local, rescanned.cloud, this.settings.mtimeToleranceMs)) {
+      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
         throw new SafeSyncError(this.t("suspiciousRescan"));
       }
       const newState: SyncState = {
         version: CURRENT_STATE_VERSION,
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
-        baseline: direction === "upload" ? rescanned.local : rescanned.cloud,
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(
+          direction === "upload" ? rescanned.local : rescanned.cloud,
+          direction === "upload" ? rescanned.cloud : rescanned.local,
+          this.settings.strictHash
+        ),
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: direction,
         lastKnownRobocopyExitCode: result.exitCode ?? undefined,
@@ -260,6 +305,57 @@ export default class SafeManualSyncPlugin extends Plugin {
       new Notice(this.t("syncCompletedNotice"));
     } catch (error) {
       this.handleError(this.t("syncFailed"), error);
+    } finally {
+      if (lockAcquired) await this.lock.release();
+    }
+  }
+
+  private async runReconcile(): Promise<void> {
+    let lockAcquired = false;
+    try {
+      this.assertWindows();
+      if (!this.settings.enableAssistedReconcile) throw new SafeSyncError(this.t("reconcileDisabled"));
+      await this.validatePathsOrThrow();
+      const existingLock = await this.lock.getActiveLock();
+      if (existingLock) throw new SafeSyncError(this.t("activeLock", { startedAt: existingLock.startedAt }));
+
+      const prepared = await this.prepareReconcilePlan();
+      const accepted = await this.confirmReconcilePlan(prepared.plan);
+      if (!accepted) return;
+
+      await this.lock.acquire("reconcile");
+      lockAcquired = true;
+      if (prepared.plan.overwriteLocal.length + prepared.plan.overwriteCloud.length > 0) {
+        if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
+        await this.backup.backupReconcileOverwrites({
+          localPath: this.settings.localPath,
+          cloudPath: this.settings.cloudPath,
+          overwriteLocal: prepared.plan.overwriteLocal,
+          overwriteCloud: prepared.plan.overwriteCloud,
+          backupRoot: this.settings.backupPath
+        });
+      }
+
+      await this.reconcileExecutor.run(prepared.plan);
+      const rescanned = await this.scanBoth();
+      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+        throw new SafeSyncError(this.t("reconcileSuspiciousRescan"));
+      }
+      const newState: SyncState = {
+        version: CURRENT_STATE_VERSION,
+        localPath: this.settings.localPath,
+        cloudPath: this.settings.cloudPath,
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(rescanned.local, rescanned.cloud, this.settings.strictHash),
+        lastSuccessfulSyncAt: nowIso(),
+        lastDirection: "reconcile",
+        lastRunSummary: this.t("reconcileCompletedSummary")
+      };
+      await this.stateStore.saveState(newState);
+      this.cachedState = newState;
+      this.logger.info(this.t("reconcileBaselineUpdated"));
+      new Notice(this.t("reconcileCompletedNotice"));
+    } catch (error) {
+      this.handleError(this.t("reconcileFailed"), error);
     } finally {
       if (lockAcquired) await this.lock.release();
     }
@@ -313,8 +409,10 @@ export default class SafeManualSyncPlugin extends Plugin {
     const state = await this.stateStore.loadState(this.settings);
     this.cachedState = state;
     const { local, cloud } = await this.scanBoth();
-    const baseline = state.baseline ? filterSnapshotForNotice(state.baseline, this.settings) : undefined;
-    const diff = baseline ? this.diffEngine.compareBoth(baseline, local, cloud, this.settings.mtimeToleranceMs) : undefined;
+    const planningSnapshots = state.baseline ? this.filterSnapshotsForPlanning(state.baseline, local, cloud) : undefined;
+    const diff = planningSnapshots
+      ? this.diffEngine.compareBoth(planningSnapshots.baseline, planningSnapshots.local, planningSnapshots.cloud, this.settings.mtimeToleranceMs, this.getDiffOptions())
+      : undefined;
     const plan = this.planner.createPlan({
       direction,
       diff,
@@ -324,6 +422,34 @@ export default class SafeManualSyncPlugin extends Plugin {
       messages: this.getPlannerMessages()
     });
     this.logger.info(this.t("planGenerated"), { decision: plan.decision, reasons: plan.reasons, destructive: plan.destructive, diff: diff ? summarizeDiff(diff) : this.t("noBaselineShort") });
+    return { state, diff, plan };
+  }
+
+  private async prepareReconcilePlan(): Promise<{ state: SyncState; diff?: SyncDiff; plan: ReconcilePlan }> {
+    const state = await this.stateStore.loadState(this.settings);
+    this.cachedState = state;
+    const { local, cloud } = await this.scanBoth();
+    const planningSnapshots = state.baseline ? this.filterSnapshotsForPlanning(state.baseline, local, cloud) : undefined;
+    const diff = planningSnapshots
+      ? this.diffEngine.compareBoth(planningSnapshots.baseline, planningSnapshots.local, planningSnapshots.cloud, this.settings.mtimeToleranceMs, this.getDiffOptions())
+      : undefined;
+    const plan = this.reconcilePlanner.createPlan({
+      diff,
+      hasBaseline: Boolean(state.baseline),
+      localPath: this.settings.localPath,
+      cloudPath: this.settings.cloudPath,
+      messages: this.getReconcileMessages()
+    });
+    this.logger.info(this.t("reconcileGenerated"), {
+      decision: plan.decision,
+      reasons: plan.reasons,
+      localToCloud: plan.localToCloud.map((job) => job.relativePath),
+      cloudToLocal: plan.cloudToLocal.map((job) => job.relativePath),
+      conflicts: plan.conflictFiles,
+      configConflictsResolvedFromLocal: plan.configConflictFiles,
+      deleted: plan.deletedFiles,
+      diff: diff ? summarizeDiff(diff) : this.t("noBaselineShort")
+    });
     return { state, diff, plan };
   }
 
@@ -351,14 +477,18 @@ export default class SafeManualSyncPlugin extends Plugin {
       }
 
       const rescanned = await this.scanBoth();
-      if (!this.diffEngine.areEquivalent(rescanned.local, rescanned.cloud, this.settings.mtimeToleranceMs)) {
+      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
         throw new SafeSyncError(this.t("suspiciousRescan"));
       }
       const newState: SyncState = {
         version: CURRENT_STATE_VERSION,
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
-        baseline: prepared.plan.direction === "upload" ? rescanned.local : rescanned.cloud,
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(
+          prepared.plan.direction === "upload" ? rescanned.local : rescanned.cloud,
+          prepared.plan.direction === "upload" ? rescanned.cloud : rescanned.local,
+          this.settings.strictHash
+        ),
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: prepared.plan.direction,
         lastKnownRobocopyExitCode: result.exitCode ?? undefined,
@@ -374,14 +504,34 @@ export default class SafeManualSyncPlugin extends Plugin {
   }
 
   private async confirmPreparedPlan(plan: SyncPlan): Promise<boolean> {
+    if (plan.decision === "noop") {
+      new Notice(this.t("noChanges"));
+      return false;
+    }
     const accepted = await this.showPlan(plan);
     if (!accepted || plan.decision !== "allowed") {
-      new Notice(plan.decision === "noop" ? this.t("noChanges") : this.t("syncNotExecuted"));
+      new Notice(this.t("syncNotExecuted"));
       return false;
     }
     if (plan.requiresStrongConfirmation && !(await this.showStrongConfirmation(plan))) {
       this.logger.warn(this.t("destructiveConfirmationCancelledLog"));
       new Notice(this.t("destructiveConfirmationCancelledNotice"));
+      return false;
+    }
+    return true;
+  }
+
+  private async confirmReconcilePlan(plan: ReconcilePlan): Promise<boolean> {
+    const accepted = await new Promise<boolean>((resolve) => new ReconcileModal(this.app, plan, this.t, resolve).open());
+    if (plan.decision === "noop") {
+      new Notice(this.t("noChanges"));
+      return false;
+    }
+    if (plan.decision !== "allowed") {
+      return false;
+    }
+    if (!accepted) {
+      new Notice(this.t("reconcileNotExecuted"));
       return false;
     }
     return true;
@@ -421,10 +571,39 @@ export default class SafeManualSyncPlugin extends Plugin {
     };
   }
 
+  private getReconcileMessages(): {
+    noBaseline: string;
+    noBothSides: string;
+    conflictFiles: string;
+    deletedFiles: string;
+  } {
+    return {
+      noBaseline: this.t("reconcileNoBaseline"),
+      noBothSides: this.t("reconcileNoBothSides"),
+      conflictFiles: this.t("reconcileConflictReason"),
+      deletedFiles: this.t("reconcileDeletedReason")
+    };
+  }
+
   private getRobocopyOptions(): { excludedFiles: string[]; excludedFolders: string[] } {
     return {
       excludedFiles: this.settings.excludedFiles,
       excludedFolders: this.settings.excludedFolders
+    };
+  }
+
+  private filterSnapshotsForPlanning(baseline: Snapshot, local: Snapshot, cloud: Snapshot): { baseline: Snapshot; local: Snapshot; cloud: Snapshot } {
+    const planningSettings = withObsidianIgnored(this.settings);
+    return {
+      baseline: filterSnapshotForNotice(baseline, planningSettings),
+      local: filterSnapshotForNotice(local, planningSettings),
+      cloud: filterSnapshotForNotice(cloud, planningSettings)
+    };
+  }
+
+  private getDiffOptions(): { ignoreMtimeForFiles: string[] } {
+    return {
+      ignoreMtimeForFiles: this.settings.ignoreMtimeForFiles
     };
   }
 
@@ -457,10 +636,27 @@ function countChanges(changes: { added: string[]; modified: string[]; deleted: s
   return changes.added.length + changes.modified.length + changes.deleted.length;
 }
 
-function summarizeDiff(diff: { local: unknown; cloud: unknown }): unknown {
-  return diff;
+function summarizeDiff(diff: Pick<SyncDiff, "local" | "cloud">): unknown {
+  return {
+    local: summarizeSideChanges(diff.local),
+    cloud: summarizeSideChanges(diff.cloud)
+  };
+}
+
+function summarizeSideChanges(changes: { added: string[]; modified: string[]; deleted: string[] }): unknown {
+  return {
+    total: countChanges(changes),
+    added: changes.added,
+    modified: changes.modified,
+    deleted: changes.deleted
+  };
 }
 
 function mergeUnique(left: string[], right: string[]): string[] {
   return Array.from(new Set([...left, ...right]));
+}
+
+function removeItems(left: string[], right: string[]): string[] {
+  const normalizedRight = new Set(right.map((item) => item.toLowerCase()));
+  return left.filter((item) => !normalizedRight.has(item.toLowerCase()));
 }

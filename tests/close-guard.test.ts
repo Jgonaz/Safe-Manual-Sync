@@ -2,7 +2,7 @@ import { promises as fs } from "fs";
 import * as os from "os";
 import * as path from "path";
 import { describe, expect, it } from "vitest";
-import { detectUnsyncedChangesBeforeClose } from "../src/close/close-change-detector";
+import { detectUnsyncedChangesBeforeClose, filterSnapshotForNotice, withObsidianIgnored } from "../src/close/close-change-detector";
 import { DEFAULT_SETTINGS } from "../src/settings/settings";
 import type { SyncState } from "../src/state/sync-state";
 
@@ -70,6 +70,61 @@ describe("CloseGuard", () => {
         files: {
           "note.md": { relativePath: "note.md", size: stat.size, mtimeMs: stat.mtimeMs },
           ".obsidian/types.json": { relativePath: ".obsidian/types.json", size: obsidianStat.size, mtimeMs: obsidianStat.mtimeMs }
+        }
+      }
+    };
+
+    expect(detectUnsyncedChangesBeforeClose(settings, state).hasChanges).toBe(false);
+  });
+
+  it("filters .obsidian from old baselines when .obsidian is forced as ignored", () => {
+    const settings = { ...DEFAULT_SETTINGS, excludedFolders: [] };
+    const baseline = {
+      createdAt: new Date().toISOString(),
+      rootPath: "C:\\Vault",
+      files: {
+        "note.md": { relativePath: "note.md", size: 4, mtimeMs: 1000 },
+        ".obsidian/types.json": { relativePath: ".obsidian/types.json", size: 5, mtimeMs: 1000 }
+      }
+    };
+
+    const filtered = filterSnapshotForNotice(baseline, withObsidianIgnored(settings));
+
+    expect(filtered.files["note.md"]).toBeDefined();
+    expect(filtered.files[".obsidian/types.json"]).toBeUndefined();
+  });
+
+  it("ignores mtime-only changes for configured files before closing", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "safe-manual-sync-close-"));
+    const local = path.join(root, "LocalVault");
+    const cloud = path.join(root, "CloudVault");
+    await fs.mkdir(path.join(local, "metadata"), { recursive: true });
+    await fs.mkdir(path.join(cloud, "metadata"), { recursive: true });
+    await fs.writeFile(path.join(local, "metadata", "touch.dat"), "same", "utf8");
+    await fs.writeFile(path.join(cloud, "metadata", "touch.dat"), "same", "utf8");
+    const baselineTime = new Date("2026-04-27T00:00:00.000Z");
+    const changedTime = new Date("2026-04-28T00:00:00.000Z");
+    await fs.utimes(path.join(local, "metadata", "touch.dat"), baselineTime, baselineTime);
+    await fs.utimes(path.join(cloud, "metadata", "touch.dat"), baselineTime, baselineTime);
+    const stat = await fs.stat(path.join(local, "metadata", "touch.dat"));
+    await fs.utimes(path.join(local, "metadata", "touch.dat"), changedTime, changedTime);
+
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      localPath: local,
+      cloudPath: cloud,
+      excludedFolders: [],
+      ignoreMtimeForFiles: ["metadata/touch.dat"]
+    };
+    const state: SyncState = {
+      version: 1,
+      localPath: local,
+      cloudPath: cloud,
+      baseline: {
+        createdAt: new Date().toISOString(),
+        rootPath: local,
+        files: {
+          "metadata/touch.dat": { relativePath: "metadata/touch.dat", size: stat.size, mtimeMs: stat.mtimeMs }
         }
       }
     };
