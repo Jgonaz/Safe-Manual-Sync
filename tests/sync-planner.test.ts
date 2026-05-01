@@ -43,7 +43,7 @@ describe("SyncPlanner", () => {
     expect(plan.requiresStrongConfirmation).toBe(true);
   });
 
-  it("does not require strong confirmation when only .obsidian files were deleted", () => {
+  it("does not require the destructive warning when only .obsidian files were deleted", () => {
     const baseline = snapshot({
       ".obsidian/plugins/example/data.json": { size: 1, mtimeMs: 1000 }
     });
@@ -56,7 +56,7 @@ describe("SyncPlanner", () => {
     expect(plan.requiresStrongConfirmation).toBe(false);
   });
 
-  it("requires strong confirmation when a plan deletes .obsidian files and normal files", () => {
+  it("requires the destructive warning when a plan deletes .obsidian files and normal files", () => {
     const baseline = snapshot({
       ".obsidian/plugins/example/data.json": { size: 1, mtimeMs: 1000 },
       "note.md": { size: 1, mtimeMs: 1000 }

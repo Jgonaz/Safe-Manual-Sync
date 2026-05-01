@@ -127,6 +127,13 @@
   line-height: 1.3;
 }
 
+.safe-manual-sync-plan-section h4 {
+  margin: 10px 0 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
 .safe-manual-sync-plan-section p {
   margin: 0;
   color: var(--text-muted);

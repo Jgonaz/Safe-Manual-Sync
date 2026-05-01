@@ -27,7 +27,7 @@ export class PlanModal extends Modal {
     addCounts(contentEl, this.t("local"), this.plan.localChanges, this.t);
     addCounts(contentEl, this.t("cloud"), this.plan.cloudChanges, this.t);
     if (this.plan.reasons.length > 0) addList(contentEl, this.t("reasons"), this.plan.reasons);
-    if (this.plan.affectedFiles.length > 0) addList(contentEl, this.t("affectedFiles"), summarizeListedFiles(this.plan.affectedFiles, this.t).slice(0, 50));
+    addAffectedFiles(contentEl, this.plan.sourceChanges, this.t);
 
     const footer = contentEl.createDiv({ cls: "safe-manual-sync-modal-footer" });
     const closeButton = footer.createEl("button", { text: this.t("close") });
@@ -68,4 +68,22 @@ function addList(container: HTMLElement, title: string, items: string[]): void {
   section.createEl("h3", { text: title });
   const ul = section.createEl("ul");
   for (const item of items) ul.createEl("li", { text: item });
+}
+
+function addAffectedFiles(container: HTMLElement, changes: { added: string[]; modified: string[]; deleted: string[] }, t: Translate): void {
+  const groups = [
+    { title: t("addedFiles"), files: changes.added },
+    { title: t("modifiedFiles"), files: changes.modified },
+    { title: t("deletedFiles"), files: changes.deleted }
+  ];
+  if (!groups.some((group) => group.files.length > 0)) return;
+
+  const section = container.createDiv({ cls: "safe-manual-sync-plan-section" });
+  section.createEl("h3", { text: t("affectedFiles") });
+  for (const group of groups) {
+    if (group.files.length === 0) continue;
+    section.createEl("h4", { text: group.title });
+    const ul = section.createEl("ul");
+    for (const item of summarizeListedFiles(group.files, t).slice(0, 50)) ul.createEl("li", { text: item });
+  }
 }

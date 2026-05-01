@@ -18,7 +18,7 @@ Los `Archivos laxos con mtime` reducen falsos positivos de archivos que Obsidian
 
 Además, la planificación de sincronización ignora los cambios dentro de `.obsidian` para que la configuración interna de Obsidian no dispare avisos ni bloqueos. Esta regla solo afecta a la decisión previa: si una sincronización se ejecuta por cambios fuera de `.obsidian`, `robocopy` seguirá copiando también `.obsidian` salvo que el usuario la haya excluido explícitamente.
 
-Los borrados en el origen son destructivos porque `/MIR` borrará los archivos correspondientes en el destino. La sincronización destructiva exige escribir `SUBIR` o `BAJAR`. Si el backup antes de sincronización destructiva está activado, un fallo de backup bloquea la sincronización.
+Los borrados en el origen son destructivos porque `/MIR` borrará los archivos correspondientes en el destino. La sincronización destructiva exige aceptar un aviso adicional antes de continuar. Si el backup antes de sincronización destructiva está activado, un fallo de backup bloquea la sincronización.
 
 ## Backups
 

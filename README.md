@@ -14,7 +14,7 @@ El plugin existe porque trabajar directamente dentro de iCloud Drive en Windows 
 
 ## Seguridad Primero
 
-`robocopy /MIR` puede borrar archivos en el destino. Este plugin nunca lo ejecuta directamente desde la UI. Cada sincronización pasa por validación de rutas, escaneo de snapshots, diff contra el último baseline seguro, decisión del planner, confirmación fuerte opcional, backup opcional y solo entonces `robocopy`.
+`robocopy /MIR` puede borrar archivos en el destino. Este plugin nunca lo ejecuta directamente desde la UI. Cada sincronización pasa por validación de rutas, escaneo de snapshots, diff contra el último baseline seguro, decisión del planner, aviso destructivo opcional, backup opcional y solo entonces `robocopy`.
 
 Las reglas conservadoras son:
 
@@ -22,7 +22,7 @@ Las reglas conservadoras son:
 - La subida se bloquea si iCloud cambió desde el baseline.
 - La bajada se bloquea si local cambió desde el baseline.
 - Si ambos lados cambiaron, la sincronización se bloquea aunque sean archivos distintos.
-- Los borrados en el origen son destructivos y requieren escribir `SUBIR` o `BAJAR`.
+- Los borrados en el origen son destructivos y requieren aceptar un aviso adicional antes de continuar.
 - Un código de salida de `robocopy` `>= 8` o `null` es un error.
 - El baseline solo se actualiza después de un `robocopy` exitoso y un reescaneo correcto.
 - Las plataformas que no sean Windows no pueden sincronizar.
@@ -105,7 +105,7 @@ Los cambios dentro de `.obsidian` no se usan para decidir si la subida o bajada 
 
 La opción `Archivos laxos con mtime` sirve para archivos que Obsidian toca al abrir o cerrar aunque el contenido sea equivalente. Esos patrones se copian normalmente con `robocopy`, pero no cuentan como modificados si solo cambia la fecha. Un cambio de tamaño, o un cambio de hash con `Hash estricto` activo, sigue contando como modificación.
 
-Los borrados dentro de `.obsidian` no disparan por sí solos la confirmación fuerte `SUBIR` o `BAJAR`. Si el mismo plan también borra notas o adjuntos fuera de `.obsidian`, la confirmación fuerte sí aparece.
+Los borrados dentro de `.obsidian` no disparan por sí solos el aviso destructivo adicional. Si el mismo plan también borra notas o adjuntos fuera de `.obsidian`, el aviso sí aparece.
 
 ## Logs
 

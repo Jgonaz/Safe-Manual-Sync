@@ -12,6 +12,6 @@ Safe Manual Sync separa las decisiones de seguridad de la UI y de la copia final
 - `LockService` bloquea intentos de sincronización concurrentes.
 - `BackupService` crea backups del destino antes de operaciones destructivas cuando está activado.
 - `Logger` registra análisis, decisiones del planner, backup, salida de robocopy y errores.
-- Los módulos de UI muestran ajustes, resúmenes de plan, confirmación fuerte y logs.
+- Los módulos de UI muestran ajustes, resúmenes de plan, avisos destructivos y logs.
 
 El límite importante es que el planner va antes que el executor. La UI nunca llama a `robocopy` directamente ni copia archivos sin un plan previo.

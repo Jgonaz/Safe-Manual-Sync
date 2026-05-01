@@ -9,10 +9,10 @@ Usa primero carpetas desechables.
 - Cambiar solo local y luego subir; debería permitirlo.
 - Cambiar solo iCloud y luego bajar; debería permitirlo.
 - Cambiar ambos lados; subida y bajada deben bloquearse.
-- Borrar un archivo en el origen; la dirección permitida debe exigir confirmación fuerte.
-- Borrar solo un archivo dentro de `.obsidian` en el origen; la dirección permitida debe marcar el plan como destructivo, pero no debe pedir escribir `SUBIR` o `BAJAR`.
-- Borrar un archivo dentro de `.obsidian` y una nota normal en el origen; la dirección permitida sí debe pedir confirmación fuerte.
-- Cancelar o escribir mal la confirmación fuerte; `robocopy` no debe ejecutarse.
+- Borrar un archivo en el origen; la dirección permitida debe exigir aceptar un aviso destructivo adicional.
+- Borrar solo un archivo dentro de `.obsidian` en el origen; la dirección permitida debe marcar el plan como destructivo, pero no debe abrir el aviso destructivo adicional.
+- Borrar un archivo dentro de `.obsidian` y una nota normal en el origen; la dirección permitida sí debe abrir el aviso destructivo adicional.
+- Cancelar el aviso destructivo; `robocopy` no debe ejecutarse.
 - Desactivar o romper una ruta de destino; la validación de rutas debe bloquear.
 - Simular un fallo de `robocopy`; el baseline no debe actualizarse.
 - Crear un archivo de lock; la sincronización debe bloquearse.

@@ -133,7 +133,7 @@ Reglas principales:
 
 - Si el destino ha cambiado desde la última sincronización correcta, bloquear.
 - Si ambos lados han cambiado desde la última sincronización correcta, bloquear.
-- Si hay eliminaciones en el origen que borrarían archivos del destino, pedir confirmación fuerte.
+- Si hay eliminaciones en el origen que borrarían archivos del destino, pedir aceptar un aviso destructivo adicional.
 - Si `robocopy` devuelve código `>= 8`, considerar error.
 - Si `robocopy` falla, no actualizar el snapshot/baseline.
 - Si no hay baseline fiable, no sincronizar sin inicialización explícita.
@@ -423,7 +423,7 @@ Matriz obligatoria:
 
 Además:
 
-- Si la acción permitida incluye eliminaciones en el origen que se propagarían al destino con `/MIR`, marcar como destructiva y pedir confirmación fuerte.
+- Si la acción permitida incluye eliminaciones en el origen que se propagarían al destino con `/MIR`, marcar como destructiva y pedir aceptar un aviso destructivo adicional.
 - Si el destino tiene cambios desde baseline, bloquear.
 - Si hay conflicto de mismo archivo modificado en ambos lados, marcar conflicto fuerte.
 - Si hay cambios en ambos lados aunque sean archivos diferentes, bloquear en la primera versión.
@@ -444,7 +444,7 @@ Subir a iCloud:
 8. Calcular cambios iCloud vs baseline.
 9. Crear plan con `SyncPlanner`.
 10. Si plan bloqueado, mostrar motivo y no ejecutar nada.
-11. Si plan destructivo, mostrar confirmación fuerte.
+11. Si plan destructivo, mostrar aviso destructivo adicional.
 12. Si permitido, adquirir lock.
 13. Si corresponde, hacer backup.
 14. Ejecutar `robocopy` local → iCloud.
@@ -731,7 +731,7 @@ Mínimo:
 - Comandos de Obsidian.
 - Notices para resultados breves.
 - Modal de plan antes de ejecutar.
-- Modal de confirmación fuerte si hay acción destructiva.
+- Modal de aviso destructivo adicional si hay acción destructiva.
 - Vista o modal de logs.
 
 Plan modal debe mostrar:
@@ -755,14 +755,10 @@ Plan modal debe mostrar:
 - Si es destructivo.
 - Lista parcial de archivos afectados, con límite razonable, por ejemplo los primeros 50.
 
-Confirmación destructiva:
+Aviso destructivo:
 
-- No basta con aceptar.
-- Pedir escribir:
-  - `SUBIR`
-  - `BAJAR`
-
-según la acción.
+- Mostrar que la operación puede borrar archivos en el destino por usar `robocopy /MIR`.
+- Permitir cancelar o continuar con un botón explícito.
 
 ---
 
@@ -814,7 +810,7 @@ También:
 
 - Si el origen tiene deleted files respecto al baseline, entonces `/MIR` borrará esos archivos en destino.
 - Marcar plan como destructive.
-- Exigir confirmación fuerte.
+- Exigir aceptar un aviso destructivo adicional.
 - Hacer backup si está activado.
 
 ### 6. Robocopy
@@ -1013,7 +1009,7 @@ El resultado será aceptable si:
 - Bloquea si ambos lados han cambiado.
 - Bloquea upload si iCloud cambió.
 - Bloquea download si local cambió.
-- Pide confirmación fuerte ante deletes.
+- Pide aceptar un aviso destructivo adicional ante deletes.
 - Ejecuta `robocopy` solo si el plan es seguro.
 - Interpreta correctamente exit codes de `robocopy`.
 - Guarda baseline solo tras éxito.
