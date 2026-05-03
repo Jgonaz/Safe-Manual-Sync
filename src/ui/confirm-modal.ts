@@ -11,17 +11,30 @@ export class StrongConfirmModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
+    const confirmationWord = this.plan.strongConfirmationWord ?? "CONFIRMAR";
     contentEl.createEl("h2", { text: this.t("strongConfirmTitle") });
     contentEl.createEl("p", {
-      text: this.t("strongConfirmBody", { target: this.plan.targetLabel })
+      text: this.t(this.plan.overwritesTargetChanges ? "strongConfirmOverwriteBody" : "strongConfirmBody", { target: this.plan.targetLabel })
     });
+    contentEl.createEl("p", {
+      text: this.t("strongConfirmTypeInstruction", { word: confirmationWord })
+    });
+    let typedConfirmation = "";
+    let continueButton: ButtonComponent | undefined;
+    new Setting(contentEl).setName(this.t("confirmation")).addText((text) =>
+      text.onChange((value) => {
+        typedConfirmation = value.trim();
+        continueButton?.setDisabled(typedConfirmation !== confirmationWord);
+      })
+    );
     new Setting(contentEl)
       .addButton((button: ButtonComponent) => button.setButtonText(this.t("cancel")).onClick(() => this.finish(false)))
       .addButton((button: ButtonComponent) =>
-        button
+        (continueButton = button
           .setButtonText(this.t("continue"))
           .setCta()
-          .onClick(() => this.finish(true))
+          .setDisabled(true)
+          .onClick(() => this.finish(typedConfirmation === confirmationWord)))
       );
   }
 

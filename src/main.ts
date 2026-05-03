@@ -1,4 +1,5 @@
 import { Notice, Plugin } from "obsidian";
+import { promises as fs } from "fs";
 import * as path from "path";
 import { BackupService } from "./backup/backup-service";
 import { filterSnapshotForNotice, withObsidianIgnored } from "./close/close-change-detector";
@@ -12,7 +13,7 @@ import { LogModal } from "./logging/log-view";
 import { SyncPlanner } from "./planner/sync-planner";
 import type { SyncDirection, SyncPlan } from "./planner/sync-plan-types";
 import { ReconcileExecutor } from "./reconcile/reconcile-executor";
-import type { ReconcilePlan } from "./reconcile/reconcile-plan-types";
+import type { ReconcileCopyJob, ReconcilePlan } from "./reconcile/reconcile-plan-types";
 import { ReconcilePlanner } from "./reconcile/reconcile-planner";
 import { RobocopyExecutor } from "./robocopy/robocopy-executor";
 import { describeRobocopyExitCode, isRobocopySuccess } from "./robocopy/robocopy-exit-codes";
@@ -23,13 +24,13 @@ import type { Snapshot } from "./snapshot/snapshot-types";
 import { CURRENT_STATE_VERSION, type SyncState } from "./state/sync-state";
 import { StateStore } from "./state/state-store";
 import { StrongConfirmModal } from "./ui/confirm-modal";
-import { PlanModal } from "./ui/plan-modal";
+import { PlanModal, type PlanModalResult } from "./ui/plan-modal";
 import { ReconcileModal } from "./ui/reconcile-modal";
 import { SyncActionModal } from "./ui/sync-action-modal";
 import { SafeSyncStatusBar } from "./ui/status-bar";
 import { SafeSyncError } from "./utils/errors";
 import { isWindows } from "./utils/platform";
-import { validateSyncPaths } from "./utils/paths";
+import { normalizeRelativePath, validateSyncPaths } from "./utils/paths";
 import { nowIso } from "./utils/time";
 
 interface PreparedSyncPlan {
@@ -203,12 +204,7 @@ export default class SafeManualSyncPlugin extends Plugin {
       }
 
       this.logger.warn(this.t("plannerBothChanged"), summarizeDiff(prepared.diff));
-      if (this.settings.enableAssistedReconcile) {
-        new Notice(this.t("ribbonAutoReconcile"));
-        await this.runReconcile();
-        return;
-      }
-      this.showSyncActionModal();
+      await this.confirmAndExecutePreparedPlan(prepared);
     } catch (error) {
       this.handleError(this.t("syncFailed"), error);
     }
@@ -263,11 +259,10 @@ export default class SafeManualSyncPlugin extends Plugin {
       const existingLock = await this.lock.getActiveLock();
       if (existingLock) throw new SafeSyncError(this.t("activeLock", { startedAt: existingLock.startedAt }));
 
-      const prepared = await this.preparePlan(direction);
-      const accepted = await this.confirmPreparedPlan(prepared.plan);
-      if (!accepted) return;
+      const prepared = await this.resolvePreparedPlanForExecution(await this.preparePlan(direction));
+      if (!prepared) return;
 
-      await this.lock.acquire(direction);
+      await this.lock.acquire(prepared.plan.direction);
       lockAcquired = true;
       if (prepared.plan.destructive && this.settings.backupBeforeDestructiveSync) {
         if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
@@ -290,14 +285,14 @@ export default class SafeManualSyncPlugin extends Plugin {
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
         baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(
-          direction === "upload" ? rescanned.local : rescanned.cloud,
-          direction === "upload" ? rescanned.cloud : rescanned.local,
+          prepared.plan.direction === "upload" ? rescanned.local : rescanned.cloud,
+          prepared.plan.direction === "upload" ? rescanned.cloud : rescanned.local,
           this.settings.strictHash
         ),
         lastSuccessfulSyncAt: nowIso(),
-        lastDirection: direction,
+        lastDirection: prepared.plan.direction,
         lastKnownRobocopyExitCode: result.exitCode ?? undefined,
-        lastRunSummary: this.t("syncCompletedSummary", { direction, detail: this.describeRobocopyExitCode(result.exitCode) })
+        lastRunSummary: this.t("syncCompletedSummary", { direction: prepared.plan.direction, detail: this.describeRobocopyExitCode(result.exitCode) })
       };
       await this.stateStore.saveState(newState);
       this.cachedState = newState;
@@ -401,7 +396,7 @@ export default class SafeManualSyncPlugin extends Plugin {
     if (!result.ok) throw new SafeSyncError(result.errors.join("\n"));
   }
 
-  private showPlan(plan: SyncPlan): Promise<boolean> {
+  private showPlan(plan: SyncPlan): Promise<PlanModalResult> {
     return new Promise((resolve) => new PlanModal(this.app, plan, this.t, resolve).open());
   }
 
@@ -459,8 +454,9 @@ export default class SafeManualSyncPlugin extends Plugin {
       const existingLock = await this.lock.getActiveLock();
       if (existingLock) throw new SafeSyncError(this.t("activeLock", { startedAt: existingLock.startedAt }));
 
-      const accepted = await this.confirmPreparedPlan(prepared.plan);
-      if (!accepted) return;
+      const executable = await this.resolvePreparedPlanForExecution(prepared);
+      if (!executable) return;
+      prepared = executable;
 
       await this.lock.acquire(prepared.plan.direction);
       lockAcquired = true;
@@ -503,22 +499,149 @@ export default class SafeManualSyncPlugin extends Plugin {
     }
   }
 
-  private async confirmPreparedPlan(plan: SyncPlan): Promise<boolean> {
+  private async resolvePreparedPlanForExecution(prepared: PreparedSyncPlan): Promise<PreparedSyncPlan | undefined> {
+    const result = await this.confirmPreparedPlan(prepared.plan);
+    if (result === "cancel") return undefined;
+    if (result === "execute") return prepared;
+
+    await this.confirmAndExecuteConflictOverwrite(prepared, result);
+    return undefined;
+  }
+
+  private async confirmAndExecuteConflictOverwrite(prepared: PreparedSyncPlan, direction: SyncDirection): Promise<void> {
+    const sourceChanges = direction === "upload" ? prepared.plan.localChanges : prepared.plan.cloudChanges;
+    const affectedFiles = unique([...sourceChanges.added, ...sourceChanges.modified, ...sourceChanges.deleted]);
+    if (affectedFiles.length === 0) {
+      new Notice(this.t("syncNotExecuted"));
+      return;
+    }
+
+    const confirmPlan = this.createConflictOverwriteConfirmPlan(prepared.plan, direction, affectedFiles);
+    if (!(await this.showStrongConfirmation(confirmPlan))) {
+      this.logger.warn(this.t("destructiveConfirmationCancelledLog"));
+      new Notice(this.t("destructiveConfirmationCancelledNotice"));
+      return;
+    }
+
+    let lockAcquired = false;
+    try {
+      await this.lock.acquire(direction);
+      lockAcquired = true;
+      if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
+      const backupFiles = this.getPointOverwriteBackupFiles(prepared.plan, direction);
+      await this.backup.backupReconcileOverwrites({
+        localPath: this.settings.localPath,
+        cloudPath: this.settings.cloudPath,
+        overwriteLocal: direction === "download" ? backupFiles : [],
+        overwriteCloud: direction === "upload" ? backupFiles : [],
+        backupRoot: this.settings.backupPath
+      });
+
+      const jobs = this.createConflictOverwriteJobs(sourceChanges, direction);
+      this.logger.info(this.t("conflictOverwriteStarted"), { direction, files: affectedFiles });
+      await this.reconcileExecutor.runJobs(jobs);
+      await this.deletePointOverwriteTargets(sourceChanges.deleted, direction);
+
+      const rescanned = await this.scanBoth();
+      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+        this.logger.warn(this.t("conflictOverwriteCompletedWithoutBaseline"), { direction });
+        new Notice(this.t("conflictOverwriteCompletedWithoutBaseline"));
+        return;
+      }
+
+      const newState: SyncState = {
+        version: CURRENT_STATE_VERSION,
+        localPath: this.settings.localPath,
+        cloudPath: this.settings.cloudPath,
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(rescanned.local, rescanned.cloud, this.settings.strictHash),
+        lastSuccessfulSyncAt: nowIso(),
+        lastDirection: "reconcile",
+        lastRunSummary: this.t("conflictOverwriteCompletedSummary")
+      };
+      await this.stateStore.saveState(newState);
+      this.cachedState = newState;
+      this.logger.info(this.t("conflictOverwriteBaselineUpdated"));
+      new Notice(this.t("conflictOverwriteCompletedNotice"));
+    } finally {
+      if (lockAcquired) await this.lock.release();
+    }
+  }
+
+  private createConflictOverwriteConfirmPlan(plan: SyncPlan, direction: SyncDirection, affectedFiles: string[]): SyncPlan {
+    const sourceChanges = direction === "upload" ? plan.localChanges : plan.cloudChanges;
+    const targetChanges = direction === "upload" ? plan.cloudChanges : plan.localChanges;
+    return {
+      ...plan,
+      direction,
+      sourceLabel: direction === "upload" ? "local" : "cloud",
+      targetLabel: direction === "upload" ? "cloud" : "local",
+      sourcePath: direction === "upload" ? this.settings.localPath : this.settings.cloudPath,
+      targetPath: direction === "upload" ? this.settings.cloudPath : this.settings.localPath,
+      decision: "allowed",
+      reasons: [this.t("conflictOverwriteOnlyReason")],
+      destructive: sourceChanges.deleted.length > 0,
+      requiresStrongConfirmation: true,
+      strongConfirmationWord: "CONFIRMAR",
+      overwritesTargetChanges: true,
+      canForceOverwriteTargetChanges: false,
+      sourceChanges,
+      targetChanges,
+      affectedFiles
+    };
+  }
+
+  private getPointOverwriteBackupFiles(plan: SyncPlan, direction: SyncDirection): string[] {
+    const sourceChanges = direction === "upload" ? plan.localChanges : plan.cloudChanges;
+    const targetChanges = direction === "upload" ? plan.cloudChanges : plan.localChanges;
+    const targetChangedSet = new Set(changedFiles(targetChanges).map((relativePath) => relativePath.toLowerCase()));
+    const targetDeletedSet = new Set(targetChanges.deleted.map((relativePath) => relativePath.toLowerCase()));
+    return unique([
+      ...sourceChanges.modified.filter((relativePath) => !targetDeletedSet.has(relativePath.toLowerCase())),
+      ...sourceChanges.deleted.filter((relativePath) => !targetDeletedSet.has(relativePath.toLowerCase())),
+      ...sourceChanges.added.filter((relativePath) => targetChangedSet.has(relativePath.toLowerCase()))
+    ]);
+  }
+
+  private createConflictOverwriteJobs(sourceChanges: { added: string[]; modified: string[] }, direction: SyncDirection): ReconcileCopyJob[] {
+    const sourceRoot = direction === "upload" ? this.settings.localPath : this.settings.cloudPath;
+    const targetRoot = direction === "upload" ? this.settings.cloudPath : this.settings.localPath;
+    const jobDirection = direction === "upload" ? "local-to-cloud" : "cloud-to-local";
+    return unique([...sourceChanges.added, ...sourceChanges.modified]).map((relativePath) => ({
+      relativePath,
+      sourceRoot,
+      targetRoot,
+      sourcePath: path.resolve(sourceRoot, relativePath),
+      targetPath: path.resolve(targetRoot, relativePath),
+      direction: jobDirection
+    }));
+  }
+
+  private async deletePointOverwriteTargets(deletedFiles: string[], direction: SyncDirection): Promise<void> {
+    const targetRoot = direction === "upload" ? this.settings.cloudPath : this.settings.localPath;
+    for (const relativePath of deletedFiles) {
+      const targetPath = safeJoin(targetRoot, relativePath);
+      await fs.rm(targetPath, { force: true });
+      this.logger.info("Archivo eliminado durante sobrescritura puntual.", { direction, relativePath });
+    }
+  }
+
+  private async confirmPreparedPlan(plan: SyncPlan): Promise<PlanModalResult> {
     if (plan.decision === "noop") {
       new Notice(this.t("noChanges"));
-      return false;
+      return "cancel";
     }
-    const accepted = await this.showPlan(plan);
-    if (!accepted || plan.decision !== "allowed") {
+    const result = await this.showPlan(plan);
+    if (result !== "execute" || plan.decision !== "allowed") {
+      if (result === "upload" || result === "download") return result;
       new Notice(this.t("syncNotExecuted"));
-      return false;
+      return "cancel";
     }
     if (plan.requiresStrongConfirmation && !(await this.showStrongConfirmation(plan))) {
       this.logger.warn(this.t("destructiveConfirmationCancelledLog"));
       new Notice(this.t("destructiveConfirmationCancelledNotice"));
-      return false;
+      return "cancel";
     }
-    return true;
+    return "execute";
   }
 
   private async confirmReconcilePlan(plan: ReconcilePlan): Promise<boolean> {
@@ -576,12 +699,14 @@ export default class SafeManualSyncPlugin extends Plugin {
     noBothSides: string;
     conflictFiles: string;
     deletedFiles: string;
+    ambiguousAdditions: string;
   } {
     return {
       noBaseline: this.t("reconcileNoBaseline"),
       noBothSides: this.t("reconcileNoBothSides"),
       conflictFiles: this.t("reconcileConflictReason"),
-      deletedFiles: this.t("reconcileDeletedReason")
+      deletedFiles: this.t("reconcileDeletedReason"),
+      ambiguousAdditions: this.t("reconcileAmbiguousAdditionsReason")
     };
   }
 
@@ -650,6 +775,24 @@ function summarizeSideChanges(changes: { added: string[]; modified: string[]; de
     modified: changes.modified,
     deleted: changes.deleted
   };
+}
+
+function changedFiles(changes: { added: string[]; modified: string[]; deleted: string[] }): string[] {
+  return unique([...changes.added, ...changes.modified, ...changes.deleted]);
+}
+
+function unique(values: string[]): string[] {
+  return Array.from(new Set(values)).sort();
+}
+
+function safeJoin(rootPath: string, relativePath: string): string {
+  const root = path.resolve(rootPath);
+  const normalized = normalizeRelativePath(relativePath);
+  const joined = path.resolve(root, normalized);
+  if (joined !== root && !joined.startsWith(`${root}${path.sep}`)) {
+    throw new Error(`Ruta fuera del directorio permitido: ${relativePath}`);
+  }
+  return joined;
 }
 
 function mergeUnique(left: string[], right: string[]): string[] {

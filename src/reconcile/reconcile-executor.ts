@@ -14,6 +14,10 @@ export class ReconcileExecutor {
       cloudToLocal: plan.cloudToLocal.map((job) => job.relativePath)
     });
 
+    await this.runJobs(jobs);
+  }
+
+  async runJobs(jobs: ReconcileCopyJob[]): Promise<void> {
     for (const job of jobs) {
       await copyFilePreservingTimes(job);
       this.logger.info("Archivo reconciliado.", { direction: job.direction, relativePath: job.relativePath });

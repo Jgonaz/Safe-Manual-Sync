@@ -78,6 +78,21 @@ describe("ReconcilePlanner", () => {
     expect(plan.decision).toBe("blocked");
     expect(plan.deletedFiles).toEqual(["note.md"]);
   });
+
+  it("blocks one-sided additions during a two-sided merge because they can be stale-baseline deletions", () => {
+    const baseline = snapshot({ "edited.md": { size: 1, mtimeMs: 1000 } });
+    const local = snapshot({ "edited.md": { size: 2, mtimeMs: 4000 } });
+    const cloud = snapshot({
+      "edited.md": { size: 1, mtimeMs: 1000 },
+      "deleted-before-baseline.md": { size: 1, mtimeMs: 1000 }
+    });
+
+    const plan = new ReconcilePlanner().createPlan({ hasBaseline: true, diff: buildDiff(baseline, local, cloud), ...paths });
+
+    expect(plan.decision).toBe("blocked");
+    expect(plan.cloudToLocal).toEqual([]);
+    expect(plan.reasons).toContain("Hay archivos añadidos en un lado mientras el otro lado también cambió. Puede ser un alta real o un borrado no registrado en el baseline.");
+  });
 });
 
 function buildDiff(baseline: ReturnType<typeof snapshot>, local: ReturnType<typeof snapshot>, cloud: ReturnType<typeof snapshot>) {

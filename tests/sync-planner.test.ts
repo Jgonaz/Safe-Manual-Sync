@@ -29,10 +29,36 @@ describe("SyncPlanner", () => {
     expect(new SyncPlanner().createPlan({ direction: "download", hasBaseline: true, diff, ...paths }).decision).toBe("allowed");
   });
 
-  it("blocks when both sides changed", () => {
+  it("blocks both sides changed by default but marks the plan as force-overwritable", () => {
     const diff = buildDiff(base(), changed(), snapshot({ "a.md": { size: 3, mtimeMs: 3000 } }));
-    expect(new SyncPlanner().createPlan({ direction: "upload", hasBaseline: true, diff, ...paths }).decision).toBe("blocked");
-    expect(new SyncPlanner().createPlan({ direction: "download", hasBaseline: true, diff, ...paths }).decision).toBe("blocked");
+    const upload = new SyncPlanner().createPlan({ direction: "upload", hasBaseline: true, diff, ...paths });
+    const download = new SyncPlanner().createPlan({ direction: "download", hasBaseline: true, diff, ...paths });
+
+    expect(upload.decision).toBe("blocked");
+    expect(upload.canForceOverwriteTargetChanges).toBe(true);
+    expect(download.decision).toBe("blocked");
+    expect(download.canForceOverwriteTargetChanges).toBe(true);
+  });
+
+  it("offers directional overwrite when both sides changed different files", () => {
+    const baseline = snapshot({
+      "local.md": { size: 1, mtimeMs: 1000 },
+      "cloud.md": { size: 1, mtimeMs: 1000 }
+    });
+    const local = snapshot({
+      "local.md": { size: 2, mtimeMs: 4000 },
+      "cloud.md": { size: 1, mtimeMs: 1000 }
+    });
+    const cloud = snapshot({
+      "local.md": { size: 1, mtimeMs: 1000 },
+      "cloud.md": { size: 2, mtimeMs: 4000 }
+    });
+
+    const plan = new SyncPlanner().createPlan({ direction: "upload", hasBaseline: true, diff: buildDiff(baseline, local, cloud), ...paths });
+
+    expect(plan.decision).toBe("blocked");
+    expect(plan.conflictFiles).toEqual([]);
+    expect(plan.canForceOverwriteTargetChanges).toBe(true);
   });
 
   it("marks source deletes as destructive", () => {
@@ -41,6 +67,27 @@ describe("SyncPlanner", () => {
     expect(plan.decision).toBe("allowed");
     expect(plan.destructive).toBe(true);
     expect(plan.requiresStrongConfirmation).toBe(true);
+  });
+
+  it("allows upload when local modified one file and deleted another known baseline file", () => {
+    const baseline = snapshot({
+      "edited.md": { size: 1, mtimeMs: 1000 },
+      "deleted.md": { size: 1, mtimeMs: 1000 }
+    });
+    const local = snapshot({
+      "edited.md": { size: 2, mtimeMs: 4000 }
+    });
+    const cloud = baseline;
+
+    const diff = buildDiff(baseline, local, cloud);
+    const upload = new SyncPlanner().createPlan({ direction: "upload", hasBaseline: true, diff, ...paths });
+    const download = new SyncPlanner().createPlan({ direction: "download", hasBaseline: true, diff, ...paths });
+
+    expect(upload.decision).toBe("allowed");
+    expect(upload.sourceChanges.modified).toEqual(["edited.md"]);
+    expect(upload.sourceChanges.deleted).toEqual(["deleted.md"]);
+    expect(upload.requiresStrongConfirmation).toBe(true);
+    expect(download.decision).toBe("blocked");
   });
 
   it("does not require the destructive warning when only .obsidian files were deleted", () => {

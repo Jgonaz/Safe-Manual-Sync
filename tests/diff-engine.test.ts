@@ -116,6 +116,17 @@ describe("DiffEngine", () => {
     expect(engine.compareSnapshot(baseline, changed, 2000).modified).toEqual(["a.md"]);
   });
 
+  it("does not keep identical two-sided modifications as conflicts after one side was copied over the other", () => {
+    const baseline = snapshot({ "a.md": { size: 1, mtimeMs: 1000 } });
+    const local = snapshot({ "a.md": { size: 2, mtimeMs: 4000 } });
+    const cloud = snapshot({ "a.md": { size: 2, mtimeMs: 4000 } });
+
+    const diff = new DiffEngine().compareBoth(baseline, local, cloud, 2000);
+
+    expect(diff.local.hasChanges).toBe(false);
+    expect(diff.cloud.hasChanges).toBe(false);
+  });
+
   it("uses strict equivalence for baseline initialization with strict hash", () => {
     const local = snapshot({ "a.md": { size: 1, mtimeMs: 1000, hash: "left" } });
     const cloud = snapshot({ "a.md": { size: 1, mtimeMs: 1000, hash: "right" } });

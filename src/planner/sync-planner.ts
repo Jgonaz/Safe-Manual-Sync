@@ -36,9 +36,10 @@ export class SyncPlanner {
     };
 
     if (!input.hasBaseline) reasons.push(messages.noBaseline);
-    if (localChanges.hasChanges && cloudChanges.hasChanges) reasons.push(messages.bothChanged);
-    if (targetChanges.hasChanges) reasons.push(input.direction === "upload" ? messages.cloudChangedUpload : messages.localChangedDownload);
-    if (conflictFiles.length > 0) reasons.push(messages.conflictFiles);
+    const hasTwoSidedChanges = localChanges.hasChanges && cloudChanges.hasChanges;
+    const canForceOverwriteTargetChanges = input.hasBaseline && hasTwoSidedChanges;
+    if (targetChanges.hasChanges && !hasTwoSidedChanges) reasons.push(input.direction === "upload" ? messages.cloudChangedUpload : messages.localChangedDownload);
+    if (hasTwoSidedChanges) reasons.push(messages.bothChanged);
 
     const destructive = sourceChanges.deleted.length > 0;
     const deletedRequiringConfirmation = sourceChanges.deleted.filter(
@@ -53,6 +54,8 @@ export class SyncPlanner {
     else if (!sourceChanges.hasChanges && !targetChanges.hasChanges) decision = "noop";
     else decision = "allowed";
 
+    const overwritesTargetChanges = false;
+
     return {
       direction: input.direction,
       sourceLabel: input.direction === "upload" ? "local" : "cloud",
@@ -62,8 +65,10 @@ export class SyncPlanner {
       decision,
       reasons,
       destructive,
-      requiresStrongConfirmation: decision === "allowed" && deletedRequiringConfirmation.length > 0,
-      strongConfirmationWord: input.direction === "upload" ? "SUBIR" : "BAJAR",
+      requiresStrongConfirmation: decision === "allowed" && (deletedRequiringConfirmation.length > 0 || overwritesTargetChanges),
+      strongConfirmationWord: overwritesTargetChanges ? "CONFIRMAR" : input.direction === "upload" ? "SUBIR" : "BAJAR",
+      overwritesTargetChanges,
+      canForceOverwriteTargetChanges: decision === "blocked" && canForceOverwriteTargetChanges,
       localChanges,
       cloudChanges,
       sourceChanges,

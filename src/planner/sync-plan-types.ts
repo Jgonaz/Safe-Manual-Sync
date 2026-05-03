@@ -2,6 +2,7 @@ import type { SideChanges } from "../diff/diff-types";
 
 export type SyncDirection = "upload" | "download";
 export type PlanDecision = "allowed" | "blocked" | "noop";
+export type StrongConfirmationWord = "SUBIR" | "BAJAR" | "CONFIRMAR";
 
 export interface SyncPlan {
   direction: SyncDirection;
@@ -13,7 +14,9 @@ export interface SyncPlan {
   reasons: string[];
   destructive: boolean;
   requiresStrongConfirmation: boolean;
-  strongConfirmationWord?: "SUBIR" | "BAJAR";
+  strongConfirmationWord?: StrongConfirmationWord;
+  overwritesTargetChanges: boolean;
+  canForceOverwriteTargetChanges: boolean;
   localChanges: SideChanges;
   cloudChanges: SideChanges;
   sourceChanges: SideChanges;

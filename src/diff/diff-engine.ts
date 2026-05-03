@@ -35,6 +35,7 @@ export class DiffEngine {
     const localChanges = this.compareSnapshot(baseline, local, mtimeToleranceMs, options);
     const cloudChanges = this.compareSnapshot(baseline, cloud, mtimeToleranceMs, options);
     this.suppressEquivalentLenientAdditions(baseline, local, cloud, localChanges, cloudChanges, options);
+    this.suppressEquivalentTwoSidedModifications(local, cloud, localChanges, cloudChanges);
 
     return {
       baseline,
@@ -114,6 +115,26 @@ export class DiffEngine {
 
       removeValue(localChanges.added, relativePath);
       removeValue(cloudChanges.added, cloudFile.relativePath);
+      localChanges.unchanged.push(localFile.relativePath);
+      cloudChanges.unchanged.push(cloudFile.relativePath);
+    }
+
+    refreshHasChanges(localChanges);
+    refreshHasChanges(cloudChanges);
+  }
+
+  private suppressEquivalentTwoSidedModifications(local: Snapshot, cloud: Snapshot, localChanges: SideChanges, cloudChanges: SideChanges): void {
+    for (const relativePath of [...localChanges.modified]) {
+      const key = relativePath.toLowerCase();
+      const cloudPath = cloudChanges.modified.find((item) => item.toLowerCase() === key);
+      if (!cloudPath) continue;
+
+      const localFile = local.files[key];
+      const cloudFile = cloud.files[key];
+      if (!localFile || !cloudFile || !haveSameContentSignal(localFile, cloudFile)) continue;
+
+      removeValue(localChanges.modified, relativePath);
+      removeValue(cloudChanges.modified, cloudPath);
       localChanges.unchanged.push(localFile.relativePath);
       cloudChanges.unchanged.push(cloudFile.relativePath);
     }
