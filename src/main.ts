@@ -277,7 +277,15 @@ export default class SafeManualSyncPlugin extends Plugin {
       }
 
       const rescanned = await this.scanBoth();
-      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+      const baselineSnapshots = this.filterSnapshotsForBaselineUpdate(rescanned.local, rescanned.cloud);
+      if (
+        !this.diffEngine.areEquivalentForBaselineInitialization(
+          baselineSnapshots.local,
+          baselineSnapshots.cloud,
+          this.settings.strictHash,
+          this.settings.mtimeToleranceMs
+        )
+      ) {
         throw new SafeSyncError(this.t("suspiciousRescan"));
       }
       const newState: SyncState = {
@@ -285,8 +293,8 @@ export default class SafeManualSyncPlugin extends Plugin {
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
         baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(
-          prepared.plan.direction === "upload" ? rescanned.local : rescanned.cloud,
-          prepared.plan.direction === "upload" ? rescanned.cloud : rescanned.local,
+          prepared.plan.direction === "upload" ? baselineSnapshots.local : baselineSnapshots.cloud,
+          prepared.plan.direction === "upload" ? baselineSnapshots.cloud : baselineSnapshots.local,
           this.settings.strictHash
         ),
         lastSuccessfulSyncAt: nowIso(),
@@ -333,14 +341,22 @@ export default class SafeManualSyncPlugin extends Plugin {
 
       await this.reconcileExecutor.run(prepared.plan);
       const rescanned = await this.scanBoth();
-      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+      const baselineSnapshots = this.filterSnapshotsForBaselineUpdate(rescanned.local, rescanned.cloud);
+      if (
+        !this.diffEngine.areEquivalentForBaselineInitialization(
+          baselineSnapshots.local,
+          baselineSnapshots.cloud,
+          this.settings.strictHash,
+          this.settings.mtimeToleranceMs
+        )
+      ) {
         throw new SafeSyncError(this.t("reconcileSuspiciousRescan"));
       }
       const newState: SyncState = {
         version: CURRENT_STATE_VERSION,
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
-        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(rescanned.local, rescanned.cloud, this.settings.strictHash),
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(baselineSnapshots.local, baselineSnapshots.cloud, this.settings.strictHash),
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: "reconcile",
         lastRunSummary: this.t("reconcileCompletedSummary")
@@ -473,7 +489,15 @@ export default class SafeManualSyncPlugin extends Plugin {
       }
 
       const rescanned = await this.scanBoth();
-      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+      const baselineSnapshots = this.filterSnapshotsForBaselineUpdate(rescanned.local, rescanned.cloud);
+      if (
+        !this.diffEngine.areEquivalentForBaselineInitialization(
+          baselineSnapshots.local,
+          baselineSnapshots.cloud,
+          this.settings.strictHash,
+          this.settings.mtimeToleranceMs
+        )
+      ) {
         throw new SafeSyncError(this.t("suspiciousRescan"));
       }
       const newState: SyncState = {
@@ -481,8 +505,8 @@ export default class SafeManualSyncPlugin extends Plugin {
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
         baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(
-          prepared.plan.direction === "upload" ? rescanned.local : rescanned.cloud,
-          prepared.plan.direction === "upload" ? rescanned.cloud : rescanned.local,
+          prepared.plan.direction === "upload" ? baselineSnapshots.local : baselineSnapshots.cloud,
+          prepared.plan.direction === "upload" ? baselineSnapshots.cloud : baselineSnapshots.local,
           this.settings.strictHash
         ),
         lastSuccessfulSyncAt: nowIso(),
@@ -510,7 +534,8 @@ export default class SafeManualSyncPlugin extends Plugin {
 
   private async confirmAndExecuteConflictOverwrite(prepared: PreparedSyncPlan, direction: SyncDirection): Promise<void> {
     const sourceChanges = direction === "upload" ? prepared.plan.localChanges : prepared.plan.cloudChanges;
-    const affectedFiles = unique([...sourceChanges.added, ...sourceChanges.modified, ...sourceChanges.deleted]);
+    const targetChanges = direction === "upload" ? prepared.plan.cloudChanges : prepared.plan.localChanges;
+    const affectedFiles = uniqueCaseInsensitive([...changedFiles(sourceChanges), ...changedFiles(targetChanges)]);
     if (affectedFiles.length === 0) {
       new Notice(this.t("syncNotExecuted"));
       return;
@@ -528,7 +553,7 @@ export default class SafeManualSyncPlugin extends Plugin {
       await this.lock.acquire(direction);
       lockAcquired = true;
       if (!this.settings.backupPath.trim()) throw new SafeSyncError(this.t("missingBackupPath"));
-      const backupFiles = this.getPointOverwriteBackupFiles(prepared.plan, direction);
+      const backupFiles = await this.getPointOverwriteBackupFiles(affectedFiles, direction);
       await this.backup.backupReconcileOverwrites({
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
@@ -537,13 +562,19 @@ export default class SafeManualSyncPlugin extends Plugin {
         backupRoot: this.settings.backupPath
       });
 
-      const jobs = this.createConflictOverwriteJobs(sourceChanges, direction);
       this.logger.info(this.t("conflictOverwriteStarted"), { direction, files: affectedFiles });
-      await this.reconcileExecutor.runJobs(jobs);
-      await this.deletePointOverwriteTargets(sourceChanges.deleted, direction);
+      await this.overwriteFilesFromAuthoritativeSource(affectedFiles, direction);
 
       const rescanned = await this.scanBoth();
-      if (!this.diffEngine.areEquivalentForBaselineInitialization(rescanned.local, rescanned.cloud, this.settings.strictHash, this.settings.mtimeToleranceMs)) {
+      const baselineSnapshots = this.filterSnapshotsForBaselineUpdate(rescanned.local, rescanned.cloud);
+      if (
+        !this.diffEngine.areEquivalentForBaselineInitialization(
+          baselineSnapshots.local,
+          baselineSnapshots.cloud,
+          this.settings.strictHash,
+          this.settings.mtimeToleranceMs
+        )
+      ) {
         this.logger.warn(this.t("conflictOverwriteCompletedWithoutBaseline"), { direction });
         new Notice(this.t("conflictOverwriteCompletedWithoutBaseline"));
         return;
@@ -553,7 +584,7 @@ export default class SafeManualSyncPlugin extends Plugin {
         version: CURRENT_STATE_VERSION,
         localPath: this.settings.localPath,
         cloudPath: this.settings.cloudPath,
-        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(rescanned.local, rescanned.cloud, this.settings.strictHash),
+        baseline: this.diffEngine.createBaselineFromEquivalentSnapshots(baselineSnapshots.local, baselineSnapshots.cloud, this.settings.strictHash),
         lastSuccessfulSyncAt: nowIso(),
         lastDirection: "reconcile",
         lastRunSummary: this.t("conflictOverwriteCompletedSummary")
@@ -579,7 +610,7 @@ export default class SafeManualSyncPlugin extends Plugin {
       targetPath: direction === "upload" ? this.settings.cloudPath : this.settings.localPath,
       decision: "allowed",
       reasons: [this.t("conflictOverwriteOnlyReason")],
-      destructive: sourceChanges.deleted.length > 0,
+      destructive: sourceChanges.deleted.length > 0 || targetChanges.added.length > 0,
       requiresStrongConfirmation: true,
       strongConfirmationWord: "CONFIRMAR",
       overwritesTargetChanges: true,
@@ -590,35 +621,51 @@ export default class SafeManualSyncPlugin extends Plugin {
     };
   }
 
-  private getPointOverwriteBackupFiles(plan: SyncPlan, direction: SyncDirection): string[] {
-    const sourceChanges = direction === "upload" ? plan.localChanges : plan.cloudChanges;
-    const targetChanges = direction === "upload" ? plan.cloudChanges : plan.localChanges;
-    const targetChangedSet = new Set(changedFiles(targetChanges).map((relativePath) => relativePath.toLowerCase()));
-    const targetDeletedSet = new Set(targetChanges.deleted.map((relativePath) => relativePath.toLowerCase()));
-    return unique([
-      ...sourceChanges.modified.filter((relativePath) => !targetDeletedSet.has(relativePath.toLowerCase())),
-      ...sourceChanges.deleted.filter((relativePath) => !targetDeletedSet.has(relativePath.toLowerCase())),
-      ...sourceChanges.added.filter((relativePath) => targetChangedSet.has(relativePath.toLowerCase()))
-    ]);
+  private async getPointOverwriteBackupFiles(affectedFiles: string[], direction: SyncDirection): Promise<string[]> {
+    const targetRoot = direction === "upload" ? this.settings.cloudPath : this.settings.localPath;
+    const existingFiles: string[] = [];
+    for (const relativePath of affectedFiles) {
+      const targetPath = safeJoin(targetRoot, relativePath);
+      try {
+        const stat = await fs.stat(targetPath);
+        if (stat.isFile()) existingFiles.push(relativePath);
+      } catch {
+        // Si el archivo no existe en el destino, no hay nada que respaldar.
+      }
+    }
+    return existingFiles;
   }
 
-  private createConflictOverwriteJobs(sourceChanges: { added: string[]; modified: string[] }, direction: SyncDirection): ReconcileCopyJob[] {
+  private async overwriteFilesFromAuthoritativeSource(affectedFiles: string[], direction: SyncDirection): Promise<void> {
     const sourceRoot = direction === "upload" ? this.settings.localPath : this.settings.cloudPath;
     const targetRoot = direction === "upload" ? this.settings.cloudPath : this.settings.localPath;
     const jobDirection = direction === "upload" ? "local-to-cloud" : "cloud-to-local";
-    return unique([...sourceChanges.added, ...sourceChanges.modified]).map((relativePath) => ({
-      relativePath,
-      sourceRoot,
-      targetRoot,
-      sourcePath: path.resolve(sourceRoot, relativePath),
-      targetPath: path.resolve(targetRoot, relativePath),
-      direction: jobDirection
-    }));
-  }
+    const copyJobs: ReconcileCopyJob[] = [];
+    const deleteTargets: string[] = [];
 
-  private async deletePointOverwriteTargets(deletedFiles: string[], direction: SyncDirection): Promise<void> {
-    const targetRoot = direction === "upload" ? this.settings.cloudPath : this.settings.localPath;
-    for (const relativePath of deletedFiles) {
+    for (const relativePath of affectedFiles) {
+      const sourcePath = safeJoin(sourceRoot, relativePath);
+      try {
+        const stat = await fs.stat(sourcePath);
+        if (stat.isFile()) {
+          copyJobs.push({
+            relativePath,
+            sourceRoot,
+            targetRoot,
+            sourcePath,
+            targetPath: safeJoin(targetRoot, relativePath),
+            direction: jobDirection
+          });
+          continue;
+        }
+      } catch {
+        // El lado elegido no tiene este archivo; el destino debe reflejar esa ausencia.
+      }
+      deleteTargets.push(relativePath);
+    }
+
+    await this.reconcileExecutor.runJobs(copyJobs);
+    for (const relativePath of deleteTargets) {
       const targetPath = safeJoin(targetRoot, relativePath);
       await fs.rm(targetPath, { force: true });
       this.logger.info("Archivo eliminado durante sobrescritura puntual.", { direction, relativePath });
@@ -726,6 +773,14 @@ export default class SafeManualSyncPlugin extends Plugin {
     };
   }
 
+  private filterSnapshotsForBaselineUpdate(local: Snapshot, cloud: Snapshot): { local: Snapshot; cloud: Snapshot } {
+    const planningSettings = withObsidianIgnored(this.settings);
+    return {
+      local: filterSnapshotForNotice(local, planningSettings),
+      cloud: filterSnapshotForNotice(cloud, planningSettings)
+    };
+  }
+
   private getDiffOptions(): { ignoreMtimeForFiles: string[] } {
     return {
       ignoreMtimeForFiles: this.settings.ignoreMtimeForFiles
@@ -783,6 +838,18 @@ function changedFiles(changes: { added: string[]; modified: string[]; deleted: s
 
 function unique(values: string[]): string[] {
   return Array.from(new Set(values)).sort();
+}
+
+function uniqueCaseInsensitive(values: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const normalized = value.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(value);
+  }
+  return result.sort((left, right) => left.localeCompare(right));
 }
 
 function safeJoin(rootPath: string, relativePath: string): string {
